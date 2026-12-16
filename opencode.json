@@ -9,11 +9,9 @@
       "mobile-mcp": {
         "type": "local",
         "command": [
-          "npx",
-          "-y",
-          "@mobilenext/mobile-mcp@1.0.22"
+          "D:\\tools\\node\\mcp-server-mobile.cmd"
         ],
-        "timeout": 60000
+        "timeout": 120000
       }
     }
   }

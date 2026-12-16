@@ -62,5 +62,8 @@ Conventional Commits: `feat:`, `fix:`, `refactor:`, `docs:`, `test:`, `chore:`, 
 Проектные MCP-серверы описаны в `opencode.json`:
 - `context7` — актуальная документация библиотек. Использовать перед работой с Media3, Hilt, Ktor, Compose, Spotify/SoundCloud SDK.
 - `mobile-mcp` — управление Android-устройством/эмулятором для проверки UI.
+  Запускается локально из глобальной установки: `npm i -g @mobilenext/mobile-mcp@1.0.22`.
+  В `opencode.json` указан абсолютный путь к `mcp-server-mobile.cmd` — на другой машине
+  поправьте его под свой npm prefix (иначе `npx` будет качать пакет при каждом старте).
 
 Перед использованием незнакомого API библиотеки — сначала документация, потом код.
