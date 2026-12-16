@@ -1,37 +1,37 @@
-# Android / Gradle
-.gradle/
-build/
-app/build/
-*/build/
-**/build/
-local.properties
-*.apk
-*.aab
-*.keystore
-*.jks
-captures/
-.externalNativeBuild/
-.cxx/
-.kotlin/
+# Зависимости
+node_modules/
 
-# IDE
-.idea/
-*.iml
-.vscode/
-.fleet/
+# Expo
+.expo/
+dist/
+web-build/
+*.tsbuildinfo
+expo-env.d.ts
+
+# Native (генерируется prebuild)
+android/
+ios/
 
 # Secrets
 .env
 .env.*
 !.env.example
+*.keystore
+*.jks
 *.pem
-secrets.properties
+
+# IDE
+.idea/
+.vscode/
+*.iml
 
 # OS
 Thumbs.db
 .DS_Store
 
-# Logs / tooling
+# Логи
 *.log
-node_modules/
-.opencode/
+npm-debug.log*
+
+# Пробный экспорт бандла
+.expo-export/

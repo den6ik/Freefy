@@ -1,168 +1,109 @@
 # Freefy — архитектура
 
-## 1. Ключевое решение
+## 1. Стек
 
-Источники **не равны по возможностям**, и архитектура это признаёт вместо того, чтобы прятать.
+Expo SDK 58, React Native 0.88, TypeScript strict, `expo-audio`, AsyncStorage. Без навигационной библиотеки: пока два экрана, табы появятся на этапе очереди.
 
-Три режима воспроизведения:
-
-| Режим | Кто играет | Провайдеры |
-|---|---|---|
-| `IN_APP_STREAM` | наш ExoPlayer | SoundCloud |
-| `EXTERNAL_APP_CONTROL` | официальное приложение (App Remote) | Spotify |
-| `DEEP_LINK_ONLY` | официальное приложение, без управления | Yandex Music |
-
-Внутренняя очередь и `MediaSession` существуют только для `IN_APP_STREAM`. Внешние режимы — отдельное состояние UI («играет в Spotify»), а не фальшивый элемент очереди. Это избавляет от невозможных состояний: нельзя «перемешать» трек, который играет в другом приложении.
-
-## 2. Модули
+## 2. Структура
 
 ```
-:app                      — Application, навигация, DI-граф, сборка фич
-:core:model               — доменные модели (Track, Artist, Playlist, ProviderId, PlaybackMode)
-:core:common              — Result-типы, диспетчеры, утилиты, логирование
-:core:design              — Compose-тема, типографика, переиспользуемые компоненты
-:core:data                — Room (кэш метаданных, история, избранное), DataStore (настройки), репозитории
-:core:network             — Ktor-клиент, интерсепторы, сериализация, троттлинг/ретраи
-:core:player              — MediaSessionService, ExoPlayer, очередь, аудиофокус, состояние
-:core:auth                — OAuth-потоки, Keystore, хранение токенов
-:provider:api             — контракт MusicProvider + capabilities
-:provider:soundcloud      — реализация (встроенное воспроизведение)
-:provider:spotify         — реализация (App Remote + BFF)
-:provider:yandex          — реализация (deep link)
-:feature:home             — стартовый экран, рекомендации/недавнее
-:feature:search           — единый поиск по активным провайдерам
-:feature:player           — полноэкранный плеер, очередь
-:feature:library          — избранное, плейлисты, история
-:feature:settings         — источники, качество, аккаунты
-:feature:onboarding       — подключение аккаунтов, объяснение ограничений
-bff/                      — отдельный Ktor-сервис (не часть APK)
+App.tsx                  — экраны поиска и настроек, композиция
+src/
+  providers/
+    types.ts             — Track, MusicProvider, ProviderError
+    soundcloud.ts        — client_id из бандла, поиск, HLS
+    yandex.ts            — OAuth-токен, поиск, подписанный mp3
+    index.ts             — реестр + параллельный searchAll
+  player/usePlayer.ts    — expo-audio, аудио-режим, lock screen
+  settings.ts            — токен в AsyncStorage
+scripts/smoke.mts        — живой контрактный прогон API
 ```
 
-Правила зависимостей:
-- `feature:*` → `core:*`, `provider:api`. Фичи **не** зависят друг от друга.
-- `provider:*` → `provider:api`, `core:model`, `core:network`. `provider:*` не знают о UI.
-- `:app` — единственное место, где собираются все реализации провайдеров.
-- `core:player` не знает о провайдерах: он получает уже разрешённый URL.
+Правило: провайдер не знает про UI и React. Это позволяет проверять его обычным Node-скриптом без эмулятора.
 
 ## 3. Контракт провайдера
 
-```kotlin
-interface MusicProvider {
-    val id: ProviderId
-    val capabilities: Set<Capability>
+```ts
+type MusicProvider = {
+  id: 'soundcloud' | 'yandex';
+  isReady(): boolean;
+  search(query: string, limit?: number): Promise<Track[]>;
+  streamUrl(track: Track): Promise<string>;
+};
 
-    suspend fun search(query: String, limit: Int): Result<List<Track>>
-    suspend fun getTrack(id: String): Result<Track>
-    suspend fun getStreamSource(trackId: String): Result<StreamSource>  // только IN_APP_STREAM
-    suspend fun getAuthState(): AuthState
-}
-
-enum class Capability {
-    SEARCH, STREAM_IN_APP, CONTROL_EXTERNAL_APP, DEEP_LINK, USER_LIBRARY, PLAYLISTS
-}
+type Track = {
+  provider; id; title; artist; artwork?; durationMs?; url;
+};
 ```
 
-UI строится по `capabilities`, а не по `id` провайдера. Добавление четвёртого источника не должно требовать правок в экранах.
+`url` — публичная ссылка на трек, обязательна для атрибуции: в интерфейсе у каждой строки есть переход на источник.
 
-`StreamSource` содержит URL и `expiresAt`. Ссылки на стрим короткоживущие: `core:player` запрашивает свежий URL перед постановкой в очередь и обновляет при 403.
+`streamUrl` возвращает готовую ссылку на поток:
+- SoundCloud — `.m3u8` (HLS, `aac_96k`), прогрессивных потоков API больше не отдаёт;
+- Яндекс — `https://{host}/get-mp3/{s}/{ts}{path}`, подпись из XML `download-info`, живёт ограниченное время.
+
+Ссылки короткоживущие, поэтому резолв делается **в момент запуска трека**, а не при поиске.
 
 ## 4. Поток данных
 
 ```
-Compose UI (StateFlow)
-      ↓ intent
-ViewModel (feature)          — состояние экрана, без бизнес-логики провайдеров
-      ↓
-Repository (core:data)       — кэш → сеть → кэш, единая модель
-      ↓
-MusicProvider (provider:*)   — вызов API провайдера, нормализация в :core:model
-      ↓
-Ktor → API провайдера / BFF
+UI (App.tsx)
+  └─ searchAll(query, enabled)          — Promise.all по провайдерам
+       └─ provider.search()             — fetch → Track[]
+  └─ play(track)
+       └─ provider.streamUrl(track)     — резолв потока
+            └─ player.replace({ uri })  — expo-audio
+                 └─ setActiveForLockScreen(true, metadata)
 ```
 
-Плеер живёт отдельно:
+Ошибка одного провайдера возвращается рядом с результатом (`SearchResult.error`), а не рушит весь экран.
 
-```
-UI → PlayerController (интерфейс) → MediaSessionService → ExoPlayer
-                                  ↖ MediaController (подключение из UI)
-```
+## 5. Плеер
 
-Состояние воспроизведения читается из `MediaController`, а не дублируется в ViewModel. Один источник правды — сессия Media3.
+- `setAudioModeAsync({ playsInSilentMode, shouldPlayInBackground, interruptionMode: 'doNotMix' })` — фон и корректные прерывания.
+- `setActiveForLockScreen` обязателен на Android: без него система глушит звук через ~3 минуты в фоне.
+- Метаданные (title/artist/artwork) уходят в lock screen и уведомление.
+- Состояние (`playing`, `current`) читается из хуков `expo-audio`, не дублируется вручную.
 
-## 5. Backend (BFF)
+Очередь пока отсутствует: `usePlayer` играет один трек.
 
-Зачем нужен, а не «на всякий случай»:
-1. `client_secret` SoundCloud не может лежать в APK.
-2. Лимит 50 client-credentials токенов / 12 ч на приложение требует общего кэша.
-3. Spotify Web API удобнее проксировать: клиентские секреты не на устройстве, ответы нормализуются один раз.
+## 6. Провайдеры: детали
 
-Эндпоинты (минимум):
-```
-POST /oauth/soundcloud/token     — обмен code → token, refresh
-GET  /spotify/search             — прокси поиска (авторизованный запрос)
-GET  /health
-```
+### SoundCloud
+1. `GET https://soundcloud.com/` → список `a-v2.sndcdn.com/assets/*.js`.
+2. В бандлах ищется `client_id:"<32 hex>"`.
+3. Кэш на час в памяти; при 401/403 кэш сбрасывается.
+4. Поиск: `api-v2.soundcloud.com/search/tracks`.
+5. Поток: `GET /tracks/{id}` → `media.transcodings` → HLS → `playlist`-эндпоинт → `.m3u8`.
+6. Треки с `access=blocked` / `policy=BLOCK` отфильтрованы.
 
-Ограничения: без хранения пользовательских токенов дольше сессии, без логов с токенами, rate limit по IP/пользователю, CORS не нужен (клиент — мобильный).
+### Яндекс.Музыка
+1. Токен из настроек (`OAuth <token>`).
+2. Поиск: `GET /search?type=track`.
+3. ID трека — `trackId:albumId`.
+4. Поток: `GET /tracks/{id}/download-info` → выбрать mp3 с максимальным битрейтом → `GET downloadInfoUrl` (XML) → собрать подписанный URL.
 
-## 6. Хранилище
+### Spotify
+Не реализован. `open.spotify.com/get_access_token` отдаёт 403, а воспроизведение требует DRM. Возможен только deep link в официальное приложение.
 
-- **Room**: кэш метаданных (треки, артисты, плейлисты), история, локальные плейлисты. Аудио не кэшируется.
-- **DataStore**: настройки, выбранные источники, тема.
-- **Keystore + EncryptedSharedPreferences**: refresh-токены.
+## 7. Хранение
 
-Кэш метаданных — с TTL и явной инвалидацией. Чужие обложки кэшируются как изображения (Coil), это допустимо.
+AsyncStorage: OAuth-токен Яндекса, позже — история и избранное. Аудио не кэшируется. Обложки грузятся напрямую из CDN провайдеров.
 
-## 7. Ошибки и деградация
+## 8. Ошибки
 
-Единый `Result`-тип на границах. Классы ошибок: сеть, авторизация, лимит запросов, контент недоступен (`blocked`), провайдер не сконфигурирован.
+`ProviderError` с видом `auth | network | unavailable | parse`. UI показывает текст ошибки под списком; ошибки провайдеров не смешиваются с ошибками плеера.
 
-Правила:
-- `blocked` трек показывается, но кнопка воспроизведения объясняет причину.
-- Истёкший токен → одна попытка refresh → при провайдерском отказе пользователь отправляется в экран аккаунта.
-- Провайдер недоступен → остальные источники продолжают работать; поиск показывает частичный результат с пометкой.
-- Нет Spotify Premium / нет приложения → внешний режим скрывается, а не падает.
+Сценарии, которые обязаны быть понятными: нет токена Яндекса, токен отклонён, трек недоступен, SoundCloud не отдал client_id.
 
-Никаких «тихих» фолбэков на неофициальные эндпоинты.
+## 9. Проверка
 
-## 8. Плеер
+- `npm run smoke` — живой прогон: поиск + получение ссылки на поток. Ловит смену схемы API.
+- `npm run typecheck` — строгая типизация, `erasableSyntaxOnly` (код провайдеров запускается Node без сборки).
+- Ручная проверка на устройстве: фон, экран блокировки, наушники.
 
-- `MediaSessionService` + `ExoPlayer` (Media3), `MediaSession` для системных контролов.
-- Аудиофокус, `becomeNoisyReceiver`, обработка звонков и отключения наушников.
-- `CacheDataSource` только для обложек/манифестов, не для аудио.
-- Уведомление с обложкой, названием, автором и **ссылкой на провайдера**.
-- Состояние: `PlayerUiState` из `MediaController` + отдельный `ExternalPlaybackState` для Spotify/Yandex.
+## 10. Осознанные упрощения
 
-## 9. Безопасность
-
-- Секреты провайдеров — только на BFF.
-- Токены — только Keystore; не логируются, не попадают в crash-репорты.
-- Deep link и Custom Tabs — с проверкой схемы/хоста; внешние интенты не принимают произвольные URL из данных.
-- Сеть — только HTTPS; certificate pinning не включаем (ломает ротацию, риск выше пользы для медиа-клиента).
-- Экспортируемые компоненты: только `MediaSessionService` и activity для OAuth-redirect, с явными фильтрами.
-
-## 10. Тестирование
-
-- **Unit**: нормализация ответов провайдеров, построение очереди, TTL-кэш, обработка `blocked`.
-- **Contract**: фикстуры реальных ответов API; тест падает при изменении схемы.
-- **UI**: Compose-тесты на экран поиска и mini-player.
-- **Instrumented**: MediaSessionService (фокус, уведомление), OAuth-редирект.
-- **E2E (опционально)**: mobile-mcp/Playwright для смоук-прогона на эмуляторе.
-
-Цель: 80% покрытия для `core:*` и `provider:*`; UI — по критическим путям.
-
-## 11. Соответствие требованиям провайдеров
-
-- Атрибуция автора и ссылка на источник — обязательный элемент каждого трека в UI.
-- Никаких логотипов провайдеров в роли собственного бренда; следование их brand guidelines перед релизом.
-- Spotify: функции ограничены правилами выбранного типа приложения; публичный релиз — после ревью.
-- SoundCloud: уважение `access` и лимитов; без скачивания.
-- Yandex: только официальные ссылки/приложение.
-
-## 12. Что осознанно не делаем
-
-- Единый «сквозной» плейлист из треков разных провайдеров с бесшовным переходом — технически невозможно без внешнего контроля, поэтому очередь только внутри одного `IN_APP_STREAM` провайдера.
-- Офлайн-режим для чужого аудио.
-- Синхронизация плейлистов между сервисами.
-
-Это ограничения моделей, а не недоделанные фичи.
+- Нет навигационной библиотеки — два экрана переключаются состоянием.
+- Нет очереди, плейлистов, избранного — следующий этап.
+- Нет офлайн-кэша: играем только поток.
