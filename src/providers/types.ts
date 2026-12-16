@@ -1,4 +1,7 @@
-export type ProviderId = 'soundcloud' | 'yandex';
+export type ProviderId = 'soundcloud' | 'yandex' | 'local';
+
+/** Качество потока: у SoundCloud два реальных HLS-пресета. */
+export type StreamQuality = 'high' | 'economy';
 
 export type Track = {
   provider: ProviderId;
@@ -10,6 +13,10 @@ export type Track = {
   durationMs?: number;
   /** Публичная ссылка — обязательна для атрибуции. */
   url: string;
+  /** Локальный файл пользователя: играется напрямую, без сети. */
+  localUri?: string;
+  /** Трек есть в выдаче, но источник его не отдаёт для воспроизведения. */
+  blocked?: boolean;
 };
 
 export type MusicProvider = {
@@ -18,7 +25,7 @@ export type MusicProvider = {
   isReady(): boolean;
   search(query: string, limit?: number): Promise<Track[]>;
   /** Прямая ссылка на поток (HLS или mp3), пригодная для ExoPlayer. */
-  streamUrl(track: Track): Promise<string>;
+  streamUrl(track: Track, quality?: StreamQuality): Promise<string>;
 };
 
 export type ProviderErrorKind = 'auth' | 'network' | 'unavailable' | 'parse';

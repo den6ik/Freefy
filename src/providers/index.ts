@@ -1,12 +1,14 @@
+import { local } from './local.ts';
 import { soundcloud } from './soundcloud.ts';
 import { yandex } from './yandex.ts';
 import type { MusicProvider, ProviderId, Track } from './types.ts';
 
 export * from './types.ts';
-export { soundcloud } from './soundcloud.ts';
+export { soundcloud, charts, configureSoundcloud, homeFeed, likes } from './soundcloud.ts';
 export { yandex, configureYandex } from './yandex.ts';
+export { local } from './local.ts';
 
-export const providers: Record<ProviderId, MusicProvider> = { soundcloud, yandex };
+export const providers: Record<ProviderId, MusicProvider> = { soundcloud, yandex, local };
 
 export type SearchResult = { provider: ProviderId; tracks: Track[]; error?: string };
 

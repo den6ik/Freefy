@@ -1,9 +1,15 @@
 /**
  * Проверка провайдеров на живых API. Запуск: npm run smoke
  * Для Яндекса нужен токен: $env:YANDEX_TOKEN="..."; npm run smoke
+ * Для лайков SoundCloud: $env:SOUNDCLOUD_TOKEN="..."; npm run smoke
  * Это не unit-тест, а быстрый контрактный прогон: он ловит смену схемы API.
  */
-import { soundcloud } from '../src/providers/soundcloud.ts';
+import {
+  charts,
+  configureSoundcloud,
+  likes,
+  soundcloud,
+} from '../src/providers/soundcloud.ts';
 import { configureYandex, yandex } from '../src/providers/yandex.ts';
 
 let failures = 0;
@@ -22,16 +28,34 @@ check(sc.length > 0, `soundcloud: поиск вернул ${sc.length} трек�
 check(sc.every((t) => t.title && t.artist && t.url), 'soundcloud: у каждого трека есть title/artist/url');
 
 if (sc[0]) {
-  const url = await soundcloud.streamUrl(sc[0]);
-  check(url.startsWith('https://'), 'soundcloud: ссылка на поток получена');
-  check(url.includes('.m3u8'), 'soundcloud: поток — HLS (.m3u8), прогрессивных больше нет');
+  const high = await soundcloud.streamUrl({ ...sc[0], blocked: undefined }, 'high');
+  check(high.startsWith('https://'), 'soundcloud: ссылка на поток получена');
+  check(high.includes('.m3u8'), 'soundcloud: поток — HLS (.m3u8), прогрессивных больше нет');
+
+  const economy = await soundcloud.streamUrl(sc[0], 'economy');
+  check(economy.startsWith('https://'), 'soundcloud: поток в эконом-качестве получен');
 }
 
-const token = process.env.YANDEX_TOKEN;
+const trending = await charts('soundcloud:genres:all-music', 'trending music', 3);
+check(trending.length > 0, `soundcloud: чарты all-music вернули ${trending.length} треков`);
+
+const genre = await charts('soundcloud:genres:electronic', 'electronic music', 3);
+check(genre.length > 0, `soundcloud: жанровый экран (fallback-поиск) вернул ${genre.length} треков`);
+
+const token = process.env.SOUNDCLOUD_TOKEN;
 if (!token) {
+  console.log('skip soundcloud likes: нет SOUNDCLOUD_TOKEN');
+} else {
+  configureSoundcloud({ oauthToken: token });
+  const liked = await likes(3);
+  check(Array.isArray(liked), `soundcloud: лайки вернули ${liked.length} треков`);
+}
+
+const yandexToken = process.env.YANDEX_TOKEN;
+if (!yandexToken) {
   console.log('skip yandex: нет YANDEX_TOKEN');
 } else {
-  configureYandex(token);
+  configureYandex(yandexToken);
   const ym = await yandex.search('кино', 3);
   check(ym.length > 0, `yandex: поиск вернул ${ym.length} треков`);
   check(ym.every((t) => t.id.includes(':')), 'yandex: id в формате trackId:albumId');

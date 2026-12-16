@@ -2,20 +2,29 @@
 
 ## 1. Стек
 
-Expo SDK 58, React Native 0.88, TypeScript strict, `expo-audio`, AsyncStorage. Без навигационной библиотеки: пока два экрана, табы появятся на этапе очереди.
+Expo SDK 58, React Native 0.88, TypeScript strict, `expo-audio`, AsyncStorage. Системные отступы для шапки и нижней панели берём из `react-native-safe-area-context`.
 
 ## 2. Структура
 
 ```
-App.tsx                  — экраны поиска и настроек, композиция
+App.tsx                  — композиция провайдеров и оболочки
 src/
   providers/
     types.ts             — Track, MusicProvider, ProviderError
     soundcloud.ts        — client_id из бандла, поиск, HLS
     yandex.ts            — OAuth-токен, поиск, подписанный mp3
     index.ts             — реестр + параллельный searchAll
-  player/usePlayer.ts    — expo-audio, аудио-режим, lock screen
-  settings.ts            — токен в AsyncStorage
+    local.ts             — воспроизведение выбранных файлов по URI
+  player/
+    PlayerProvider.tsx   — expo-audio, кроссфейд, экран блокировки
+    queue.ts             — перемешивание и переход к следующему треку
+  state/                 — библиотека, история, настройки воспроизведения
+  settings.ts            — хранение токена Яндекс.Музыки
+  ui/
+    Shell.tsx            — вкладки, переходы и системная кнопка «Назад»
+    screens/             — экраны, плеер и панель очереди
+    components/          — общие элементы интерфейса
+    theme.ts             — палитра, размеры, типографика, анимации
 scripts/smoke.mts        — живой контрактный прогон API
 ```
 
@@ -25,14 +34,14 @@ scripts/smoke.mts        — живой контрактный прогон API
 
 ```ts
 type MusicProvider = {
-  id: 'soundcloud' | 'yandex';
+  id: 'soundcloud' | 'yandex' | 'local';
   isReady(): boolean;
   search(query: string, limit?: number): Promise<Track[]>;
-  streamUrl(track: Track): Promise<string>;
+  streamUrl(track: Track, quality?: StreamQuality): Promise<string>;
 };
 
 type Track = {
-  provider; id; title; artist; artwork?; durationMs?; url;
+  provider; id; title; artist; artwork?; durationMs?; url; localUri?; blocked?;
 };
 ```
 
@@ -47,10 +56,10 @@ type Track = {
 ## 4. Поток данных
 
 ```
-UI (App.tsx)
+UI (src/ui/screens)
   └─ searchAll(query, enabled)          — Promise.all по провайдерам
        └─ provider.search()             — fetch → Track[]
-  └─ play(track)
+  └─ playList(tracks, startIndex)
        └─ provider.streamUrl(track)     — резолв потока
             └─ player.replace({ uri })  — expo-audio
                  └─ setActiveForLockScreen(true, metadata)
@@ -63,9 +72,9 @@ UI (App.tsx)
 - `setAudioModeAsync({ playsInSilentMode, shouldPlayInBackground, interruptionMode: 'doNotMix' })` — фон и корректные прерывания.
 - `setActiveForLockScreen` обязателен на Android: без него система глушит звук через ~3 минуты в фоне.
 - Метаданные (title/artist/artwork) уходят в lock screen и уведомление.
-- Состояние (`playing`, `current`) читается из хуков `expo-audio`, не дублируется вручную.
+- `usePlayer` отдаёт состояние воспроизведения. Списки читают текущий трек через `useSelection`, чтобы не обновляться на каждом изменении позиции.
 
-Очередь пока отсутствует: `usePlayer` играет один трек.
+Очередь строится из выбранного списка с пропуском недоступных треков. При перемешивании текущий трек становится первым. Кроссфейд использует второй аудиоплеер.
 
 ## 6. Провайдеры: детали
 
@@ -75,7 +84,7 @@ UI (App.tsx)
 3. Кэш на час в памяти; при 401/403 кэш сбрасывается.
 4. Поиск: `api-v2.soundcloud.com/search/tracks`.
 5. Поток: `GET /tracks/{id}` → `media.transcodings` → HLS → `playlist`-эндпоинт → `.m3u8`.
-6. Треки с `access=blocked` / `policy=BLOCK` отфильтрованы.
+6. Треки с `access=blocked` или `policy=BLOCK` помечаются как недоступные и остаются в выдаче.
 
 ### Яндекс.Музыка
 1. Токен из настроек (`OAuth <token>`).
@@ -88,7 +97,7 @@ UI (App.tsx)
 
 ## 7. Хранение
 
-AsyncStorage: OAuth-токен Яндекса, позже — история и избранное. Аудио не кэшируется. Обложки грузятся напрямую из CDN провайдеров.
+AsyncStorage хранит токены, настройки, метаданные лайков, историю и URI локальных файлов. Приложение не сохраняет потоки на диск. Обложки загружаются напрямую из CDN провайдеров.
 
 ## 8. Ошибки
 
@@ -100,10 +109,12 @@ AsyncStorage: OAuth-токен Яндекса, позже — история и 
 
 - `npm run smoke` — живой прогон: поиск + получение ссылки на поток. Ловит смену схемы API.
 - `npm run typecheck` — строгая типизация, `erasableSyntaxOnly` (код провайдеров запускается Node без сборки).
+- `node scripts/check-queue.mts` — порядок очереди, недоступные треки и повтор.
+- `npx expo export -p android` — проверка сборки Android-бандла.
 - Ручная проверка на устройстве: фон, экран блокировки, наушники.
 
 ## 10. Осознанные упрощения
 
-- Нет навигационной библиотеки — два экрана переключаются состоянием.
-- Нет очереди, плейлистов, избранного — следующий этап.
+- Вкладки и дополнительные экраны переключаются состоянием в `Shell`.
+- Очередь действует в текущем сеансе. Сохранение плейлистов не предусмотрено.
 - Нет офлайн-кэша: играем только поток.
