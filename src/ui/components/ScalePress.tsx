@@ -14,6 +14,7 @@ type Props = {
   children: ReactNode;
   onPress?: () => void;
   disabled?: boolean;
+  selected?: boolean;
   accessibilityLabel?: string;
   accessibilityRole?: 'button' | 'tab' | 'link';
   style?: StyleProp<ViewStyle>;
@@ -25,6 +26,7 @@ export function ScalePress({
   children,
   onPress,
   disabled,
+  selected,
   accessibilityLabel,
   accessibilityRole = 'button',
   style,
@@ -49,6 +51,7 @@ export function ScalePress({
       onPressIn={pressIn}
       onPressOut={pressOut}
       disabled={disabled}
+      accessibilityState={{ disabled, selected }}
       accessibilityRole={accessibilityRole}
       accessibilityLabel={accessibilityLabel}
       android_ripple={{ color: color.surface3 }}

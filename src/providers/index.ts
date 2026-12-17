@@ -1,14 +1,19 @@
 import { local } from './local.ts';
 import { soundcloud } from './soundcloud.ts';
-import { yandex } from './yandex.ts';
+import { ProviderError, type StreamQuality } from './types.ts';
 import type { MusicProvider, ProviderId, Track } from './types.ts';
 
 export * from './types.ts';
-export { soundcloud, charts, configureSoundcloud, homeFeed, likes } from './soundcloud.ts';
-export { yandex, configureYandex } from './yandex.ts';
+export { soundcloud, charts } from './soundcloud.ts';
 export { local } from './local.ts';
 
-export const providers: Record<ProviderId, MusicProvider> = { soundcloud, yandex, local };
+type PlayableSource = Exclude<ProviderId, 'yandex'>;
+const providers: Record<PlayableSource, MusicProvider> = { soundcloud, local };
+
+export function streamUrl(track: Track, quality: StreamQuality) {
+  if (track.provider === 'yandex') throw new ProviderError('Откройте трек в Яндекс Музыке.', 'unavailable');
+  return providers[track.provider].streamUrl(track, quality);
+}
 
 export type SearchResult = { provider: ProviderId; tracks: Track[]; error?: string };
 
@@ -18,7 +23,7 @@ export type SearchResult = { provider: ProviderId; tracks: Track[]; error?: stri
  */
 export async function searchAll(
   query: string,
-  enabled: ProviderId[],
+  enabled: PlayableSource[],
   limit = 15,
 ): Promise<SearchResult[]> {
   const tasks = enabled.map(async (id): Promise<SearchResult> => {

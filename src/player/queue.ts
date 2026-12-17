@@ -2,6 +2,12 @@ import type { Track } from '../providers/types.ts';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
+// Подготовка потока занимает время. За это время трек может закончиться или пользователь перемотает назад.
+export function overlapSeconds(duration: number, position: number, fade: number) {
+  const remaining = duration - position;
+  return remaining > 0 && remaining <= fade ? remaining : 0;
+}
+
 export function nextIndexFor(length: number, index: number, repeat: RepeatMode) {
   if (!length) return -1;
   if (repeat === 'one') return index;
@@ -11,7 +17,7 @@ export function nextIndexFor(length: number, index: number, repeat: RepeatMode) 
 
 // При перемешивании текущий трек остаётся первым, порядок в панели совпадает с воспроизведением.
 export function arrange(tracks: Track[], current: Track, shuffle: boolean) {
-  const playable = tracks.filter(track => !track.blocked);
+  const playable = tracks.filter(track => !track.blocked && track.provider !== 'yandex');
   const index = playable.indexOf(current);
   if (!shuffle || index < 0) return { queue: playable, index };
   [playable[0], playable[index]] = [playable[index], playable[0]];

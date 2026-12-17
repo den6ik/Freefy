@@ -2,8 +2,6 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import type { StreamQuality } from '../providers/types.ts';
-import { configureSoundcloud } from '../providers/index.ts';
-import { loadYandexToken, saveYandexToken } from '../settings.ts';
 
 export type PlayMode = 'sequential' | 'shuffle';
 
@@ -11,17 +9,27 @@ export type Prefs = {
   quality: StreamQuality;
   mode: PlayMode;
   crossfadeSec: number;
-  soundcloudToken: string;
+  yandexLinks: string[];
+  soundcloudProfile: string;
+  waveFavorites: string[];
+  waveExcluded: string[];
 };
 
 export const DEFAULT_PREFS: Prefs = {
   quality: 'high',
   mode: 'sequential',
   crossfadeSec: 0,
-  soundcloudToken: '',
+  yandexLinks: [],
+  soundcloudProfile: '',
+  waveFavorites: [],
+  waveExcluded: [],
 };
 
 const STORAGE_KEY = 'freefy.prefs.v1';
+
+function trackKeys(value: unknown): string[] {
+  return Array.isArray(value) ? value.filter(key => typeof key === 'string').slice(0, 100) : [];
+}
 
 /** Терпимый разбор: битое хранилище не должно ронять приложение. */
 function parsePrefs(raw: string | null): Prefs {
@@ -33,7 +41,11 @@ function parsePrefs(raw: string | null): Prefs {
       quality: value.quality === 'economy' ? 'economy' : 'high',
       mode: value.mode === 'shuffle' ? 'shuffle' : 'sequential',
       crossfadeSec: Number.isFinite(crossfade) ? Math.min(12, Math.max(0, Math.round(crossfade))) : 0,
-      soundcloudToken: typeof value.soundcloudToken === 'string' ? value.soundcloudToken.trim() : '',
+      yandexLinks: Array.isArray(value.yandexLinks)
+        ? [...new Set(value.yandexLinks.filter(item => typeof item === 'string'))] : [],
+      soundcloudProfile: typeof value.soundcloudProfile === 'string' ? value.soundcloudProfile : '',
+      waveFavorites: trackKeys(value.waveFavorites),
+      waveExcluded: trackKeys(value.waveExcluded),
     };
   } catch {
     return DEFAULT_PREFS;
@@ -46,8 +58,6 @@ type PrefsContextValue = {
   error: string | null;
   update: (patch: Partial<Prefs>) => void;
   reload: () => void;
-  yandexToken: string;
-  saveYandex: (value: string) => Promise<void>;
 };
 
 const PrefsContext = createContext<PrefsContextValue | null>(null);
@@ -58,20 +68,26 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   const [loaded, setLoaded] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [attempt, setAttempt] = useState(0);
-  const [yandexToken, setYandexToken] = useState('');
 
   useEffect(() => {
     let alive = true;
     setError(null);
     setLoaded(false);
-    Promise.all([AsyncStorage.getItem(STORAGE_KEY), loadYandexToken()])
-      .then(([raw, token]) => {
+    // Удаляем данные старого входа без чтения токена. Ссылки хранятся отдельно в настройках.
+    AsyncStorage.removeItem('freefy.yandexToken').catch(() => {
+      if (alive) setError('Не удалось удалить старые данные входа');
+    });
+    AsyncStorage.getItem(STORAGE_KEY)
+      .then(raw => {
         if (!alive) return;
         const next = parsePrefs(raw);
-        configureSoundcloud({ oauthToken: next.soundcloudToken });
+        if (raw?.includes('"soundcloudToken"') || raw?.includes('"yandexClientId"')) {
+          AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {
+            if (alive) setError('Не удалось обновить настройки');
+          });
+        }
         latest.current = next;
         setPrefs(next);
-        setYandexToken(token ?? '');
       })
       .catch(() => {
         if (!alive) return;
@@ -86,7 +102,6 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   }, [attempt]);
 
   const update = useCallback((patch: Partial<Prefs>) => {
-    if (patch.soundcloudToken !== undefined) configureSoundcloud({ oauthToken: patch.soundcloudToken });
     setError(null);
     const next = { ...latest.current, ...patch };
     latest.current = next;
@@ -97,14 +112,10 @@ export function PrefsProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const reload = useCallback(() => setAttempt((value) => value + 1), []);
-  const saveYandex = useCallback(async (value: string) => {
-    await saveYandexToken(value);
-    setYandexToken(value.trim());
-  }, []);
 
   const value = useMemo(
-    () => ({ prefs, loaded, error, update, reload, yandexToken, saveYandex }),
-    [prefs, loaded, error, update, reload, yandexToken, saveYandex],
+    () => ({ prefs, loaded, error, update, reload }),
+    [prefs, loaded, error, update, reload],
   );
 
   return <PrefsContext.Provider value={value}>{children}</PrefsContext.Provider>;

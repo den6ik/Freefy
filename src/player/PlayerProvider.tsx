@@ -1,18 +1,24 @@
 import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-audio';
+import { isRunningInExpoGo } from 'expo';
+import { Platform } from 'react-native';
 import type { AudioPlayer } from 'expo-audio';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { providers } from '../providers/index.ts';
+import { streamUrl } from '../providers/index.ts';
 import type { Track } from '../providers/types.ts';
 import { useLibrary } from '../state/library.tsx';
 import { usePrefs } from '../state/prefs.tsx';
 
-import { arrange, nextIndexFor, type RepeatMode } from './queue.ts';
+import { arrange, nextIndexFor, overlapSeconds, type RepeatMode } from './queue.ts';
+import { useWave, type WaveAction } from './useWave.ts';
 type Slot = 0 | 1;
 
 const SEEK_BACK_SEC = 3;
+// Служба воспроизведения из app.json добавляется при нативной сборке. В Expo Go на Android её нет.
+const supportsLockScreen = Platform.OS !== 'android' || !isRunningInExpoGo();
 
 function lockScreen(player: AudioPlayer, track: Track) {
+  if (!supportsLockScreen) return;
   try {
     player.setActiveForLockScreen(true, {
       title: track.title,
@@ -25,18 +31,11 @@ function lockScreen(player: AudioPlayer, track: Track) {
 }
 
 function clearLockScreen(player: AudioPlayer) {
+  if (!supportsLockScreen) return;
   try {
     player.clearLockScreenControls();
   } catch {
     // см. lockScreen
-  }
-}
-
-function seekToStart(player: AudioPlayer) {
-  try {
-    player.seekTo(0);
-  } catch {
-    // Плеер без источника — просто нет seek.
   }
 }
 
@@ -59,6 +58,7 @@ type PlayerContextValue = {
   cycleRepeat: () => void;
   toggleShuffle: () => void;
   retry: () => void;
+  wave: ReturnType<typeof useWave>;
 };
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
@@ -91,7 +91,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const recordRef = useRef(record);
   const loadTokenRef = useRef(0);
   const fadeTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
-  const crossfadeActiveRef = useRef(false);
   const crossfadeTriedRef = useRef(false);
   const finishHandledRef = useRef(false);
 
@@ -114,11 +113,24 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, []);
 
   const clearFade = useCallback(() => {
+    crossfadeTriedRef.current = false;
     if (fadeTimerRef.current) {
       clearInterval(fadeTimerRef.current);
       fadeTimerRef.current = null;
     }
   }, []);
+
+  const cancelFade = useCallback(() => {
+    // Отменяем и ещё не полученную ссылку, и уже запущенное перекрытие.
+    loadTokenRef.current++;
+    const fading = fadeTimerRef.current !== null;
+    clearFade();
+    if (!fading) return;
+    const outgoing = slots[activeRef.current === 0 ? 1 : 0];
+    outgoing.pause();
+    outgoing.volume = 1;
+    slots[activeRef.current].volume = 1;
+  }, [clearFade, slots]);
 
   useEffect(() => () => {
     loadTokenRef.current++;
@@ -131,8 +143,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       if (!track || track.blocked) return;
 
       const token = ++loadTokenRef.current;
-      crossfadeActiveRef.current = false;
-      crossfadeTriedRef.current = false;
       clearFade();
       setError(null);
       setStarting(true);
@@ -149,7 +159,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         clearLockScreen(other);
         clearLockScreen(player);
         // Ссылка на поток короткоживущая — резолвим в момент старта (AGENTS.md).
-        const url = await providers[track.provider].streamUrl(track, prefsRef.current.quality);
+        const url = await streamUrl(track, prefsRef.current.quality);
         if (token !== loadTokenRef.current) return;
         player.replace({ uri: url });
         player.volume = 1;
@@ -164,6 +174,22 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     },
     [clearFade, slots],
   );
+
+  const commitWave = useCallback((tracks: Track[], action: WaveAction) => {
+    const previous = action === 'start' ? [] : queueRef.current;
+    const cursor = action === 'append' ? indexRef.current : previous.length;
+    // Ограничиваем историю очереди и сохраняем текущий трек, даже если пользователь вернулся назад.
+    const trim = Math.max(0, cursor - 60);
+    const list = [...previous.slice(trim), ...tracks];
+    originalRef.current = list;
+    queueRef.current = list;
+    setQueue(list);
+    indexRef.current = cursor - trim;
+    setIndex(cursor - trim);
+    if (action !== 'append') void playAt(cursor - trim);
+  }, [playAt]);
+
+  const wave = useWave(queue, index, commitWave);
 
   const reorder = useCallback((tracks: Track[], current: Track, shuffle: boolean) => {
     const next = arrange(tracks, current, shuffle);
@@ -186,10 +212,23 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       const track = tracks[startIndex];
       if (!track || track.blocked) return;
       if (tracks === queueRef.current) void playAt(startIndex);
-      else void playAt(reorder(tracks, track, prefsRef.current.mode === 'shuffle'));
+      else {
+        wave.stop();
+        void playAt(reorder(tracks, track, prefsRef.current.mode === 'shuffle'));
+      }
     },
-    [playAt, reorder],
+    [playAt, reorder, wave.stop],
   );
+
+  const fadeVolumes = useCallback((outgoing: AudioPlayer, incoming: AudioPlayer, seconds: number) => {
+    const startedAt = Date.now();
+    fadeTimerRef.current = setInterval(() => {
+      const progress = Math.min(1, (Date.now() - startedAt) / (seconds * 1000));
+      outgoing.volume = 1 - progress;
+      incoming.volume = progress;
+      if (progress === 1) cancelFade();
+    }, 50);
+  }, [cancelFade]);
 
   const startCrossfade = useCallback(async () => {
     const token = loadTokenRef.current;
@@ -200,10 +239,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       repeatRef.current,
     );
     const track = list[target];
-    if (target < 0 || target === indexRef.current || !track || track.blocked) {
-      crossfadeActiveRef.current = false;
-      return;
-    }
+    if (target === indexRef.current || !track || track.blocked) return;
 
     const fromSlot = activeRef.current;
     const toSlot: Slot = fromSlot === 0 ? 1 : 0;
@@ -211,9 +247,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const incoming = slots[toSlot];
 
     try {
-      const url = await providers[track.provider].streamUrl(track, prefsRef.current.quality);
+      const url = await streamUrl(track, prefsRef.current.quality);
       if (token !== loadTokenRef.current || !outgoing.playing) return;
-      if (list !== queueRef.current || !prefsRef.current.crossfadeSec || repeatRef.current === 'one') return;
+      if (list !== queueRef.current || repeatRef.current === 'one') return;
+      const seconds = overlapSeconds(outgoing.duration, outgoing.currentTime, prefsRef.current.crossfadeSec);
+      if (!seconds) return;
       incoming.replace({ uri: url });
       incoming.volume = 0;
       incoming.play();
@@ -226,44 +264,41 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       clearLockScreen(outgoing);
       lockScreen(incoming, track);
 
-      const durationMs = Math.max(500, prefsRef.current.crossfadeSec * 1000);
-      const startedAt = Date.now();
-      clearFade();
-      fadeTimerRef.current = setInterval(() => {
-        const progress = Math.min(1, (Date.now() - startedAt) / durationMs);
-        outgoing.volume = 1 - progress;
-        incoming.volume = progress;
-        if (progress < 1) return;
-        clearFade();
-        try {
-          outgoing.pause();
-          outgoing.volume = 1;
-          incoming.volume = 1;
-        } catch {
-          // Слот уже освобождён — нечего останавливать.
-        }
-        crossfadeActiveRef.current = false;
-        crossfadeTriedRef.current = false;
-      }, 50);
+      fadeVolumes(outgoing, incoming, seconds);
     } catch {
       // Не удалось подготовить следующий поток: дождёмся didJustFinish и переключимся жёстко.
     }
-  }, [clearFade, slots]);
+  }, [fadeVolumes, slots]);
+
+  const seek = useCallback(async (seconds: number) => {
+    const player = slots[activeRef.current];
+    if (!player.isLoaded) return;
+    cancelFade();
+    const token = loadTokenRef.current;
+    try {
+      await player.seekTo(Math.min(Math.max(0, seconds), player.duration || seconds));
+    } catch {
+      if (token !== loadTokenRef.current) return;
+      player.pause();
+      setError('Не удалось перемотать трек');
+    }
+  }, [cancelFade, slots]);
 
   const advanceAuto = useCallback(() => {
     if (repeatRef.current === 'one') {
       const player = slots[activeRef.current];
-      seekToStart(player);
+      void seek(0);
       player.play();
       return;
     }
+    if (wave.advance(false)) return;
     const target = nextIndexFor(
       queueRef.current.length,
       indexRef.current,
       repeatRef.current,
     );
     if (target >= 0) void playAt(target);
-  }, [playAt, slots]);
+  }, [playAt, seek, slots, wave.advance]);
 
   const activeStatus = activeSlot === 0 ? statusA : statusB;
 
@@ -280,12 +315,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   // Кроссфейд: запускаем за N секунд до конца, когда есть следующий трек.
   useEffect(() => {
     const fade = prefs.crossfadeSec;
-    if (starting || error || fade <= 0 || crossfadeActiveRef.current || crossfadeTriedRef.current) return;
+    if (starting || error || activeStatus.error || !fade || crossfadeTriedRef.current) return;
     if (!activeStatus.isLoaded || !activeStatus.playing || activeStatus.duration <= 0) return;
-    const remaining = activeStatus.duration - activeStatus.currentTime;
-    if (remaining <= 0 || remaining > fade) return;
+    if (!overlapSeconds(activeStatus.duration, activeStatus.currentTime, fade)) return;
     if (repeat === 'one') return;
-    crossfadeActiveRef.current = true;
     crossfadeTriedRef.current = true;
     void startCrossfade();
   }, [activeStatus, prefs.crossfadeSec, repeat, startCrossfade, starting, error]);
@@ -305,48 +338,39 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       return;
     }
     const player = slots[activeRef.current];
-    const other = slots[activeRef.current === 0 ? 1 : 0];
-    if (activeStatus.playing) {
-      loadTokenRef.current++;
+    // Второе нажатие может опередить очередное обновление статуса (250 мс).
+    if (player.playing || (activeStatus.isBuffering && activeStatus.playing)) {
       player.pause();
-      other.pause();
+      cancelFade();
       return;
     }
     if (activeStatus.didJustFinish || positionAtEnd(activeStatus.currentTime, durationSec)) {
-      seekToStart(player);
+      void seek(0);
     }
     player.play();
-  }, [activeStatus, current, durationSec, playAt, slots]);
+  }, [activeStatus, cancelFade, current, durationSec, playAt, seek, slots]);
 
   const next = useCallback(() => {
     if (!current) {
       if (queueRef.current.length > 0) void playAt(0);
       return;
     }
+    if (wave.advance(true)) return;
     const length = queueRef.current.length;
     const target = (indexRef.current + 1) % length;
     void playAt(target);
-  }, [current, playAt]);
+  }, [current, playAt, wave.advance]);
 
   const prev = useCallback(() => {
     if (!current) return;
-    if (activeStatus.currentTime > SEEK_BACK_SEC) {
-      seekToStart(slots[activeRef.current]);
+    if (!failure && !loading && activeStatus.currentTime > SEEK_BACK_SEC) {
+      void seek(0);
       return;
     }
     const length = queueRef.current.length;
     const target = (indexRef.current - 1 + length) % length;
     void playAt(target);
-  }, [activeStatus.currentTime, current, playAt, slots]);
-
-  const seek = useCallback(
-    (seconds: number) => {
-      const limit = durationSec > 0 ? durationSec : seconds;
-      const safe = Math.min(Math.max(0, seconds), limit);
-      slots[activeRef.current].seekTo(safe);
-    },
-    [durationSec, slots],
-  );
+  }, [activeStatus.currentTime, current, failure, loading, playAt, seek]);
 
   const cycleRepeat = useCallback(() => {
     setRepeat((currentRepeat) => {
@@ -385,6 +409,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       cycleRepeat,
       toggleShuffle,
       retry,
+      wave,
     }),
     [
       queue,
@@ -406,6 +431,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       cycleRepeat,
       toggleShuffle,
       retry,
+      wave,
     ],
   );
 

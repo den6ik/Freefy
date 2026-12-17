@@ -8,12 +8,7 @@ const CLIENT_ID_TTL_MS = 60 * 60 * 1000;
 const ALL_MUSIC_GENRE = 'soundcloud:genres:all-music';
 
 let clientIdCache: { value: string; at: number } | null = null;
-let oauthToken: string | null = null;
-
-/** Токен нужен только для лайков и персонального потока. */
-export function configureSoundcloud(options: { oauthToken?: string | null }) {
-  oauthToken = options.oauthToken?.trim() || null;
-}
+let pendingClient: Promise<string> | undefined;
 
 /**
  * SoundCloud не выдаёт анонимный ключ через API: он лежит в бандле веб-плеера.
@@ -24,6 +19,12 @@ async function getClientId(): Promise<string> {
     return clientIdCache.value;
   }
 
+  // При старте лайки и несколько подборок используют общий запрос конфигурации.
+  pendingClient ??= loadClientId().finally(() => { pendingClient = undefined; });
+  return pendingClient;
+}
+
+async function loadClientId(): Promise<string> {
   const home = await fetch('https://soundcloud.com/', { headers: { 'User-Agent': UA } });
   if (!home.ok) throw new ProviderError(`soundcloud home ${home.status}`, 'network');
   const html = await home.text();
@@ -65,14 +66,16 @@ type ScTranscoding = {
 
 type Json = Record<string, unknown>;
 
-async function getJson(url: string): Promise<Json> {
-  const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' } });
+async function getJson(url: string, signal?: AbortSignal): Promise<Json> {
+  const res = await fetch(url, { headers: { 'User-Agent': UA, Accept: 'application/json' }, signal })
+    .catch(() => { throw new ProviderError('Нет соединения с SoundCloud', 'network'); });
   if (res.status === 401 || res.status === 403) {
     if (url.includes('client_id=')) clientIdCache = null;
     throw new ProviderError(`soundcloud ${res.status}`, 'auth');
   }
+  if (res.status === 404) throw new ProviderError('soundcloud 404', 'unavailable');
   if (!res.ok) throw new ProviderError(`soundcloud ${res.status}`, 'network');
-  return (await res.json()) as Json;
+  return res.json().catch(() => { throw new ProviderError('Некорректный ответ SoundCloud', 'parse'); });
 }
 
 function asScTrack(value: unknown): ScTrack | null {
@@ -136,54 +139,85 @@ export async function charts(genre: string, query: string, limit = 20): Promise<
       .filter((track): track is ScTrack => track !== null);
     if (tracks.length > 0) return tracks.map(toTrack);
   } catch (error) {
-    if (!(error instanceof ProviderError) || error.kind !== 'network') throw error;
+    if (!(error instanceof ProviderError) || !['network', 'unavailable'].includes(error.kind)) throw error;
   }
   return searchTracks(query, limit);
 }
 
-async function meCollection(path: string, limit: number): Promise<Track[]> {
-  if (!oauthToken) throw new ProviderError('нет токена SoundCloud', 'auth');
-  const data = await getJson(`${API}${path}?oauth_token=${encodeURIComponent(oauthToken)}&limit=${limit}`);
-  const collection = Array.isArray(data.collection) ? data.collection : [];
-  return collection
-    .map((entry) => {
-      const item = entry as { track?: unknown; origin?: unknown };
-      // likes: collection[].track, activities: collection[].origin, иногда сам трек.
-      return asScTrack(item.track ?? item.origin ?? entry);
-    })
-    .filter((track): track is ScTrack => track !== null)
-    .map(toTrack);
+/** Убираем метки из ссылки «Поделиться». В настройках остаётся только адрес профиля. */
+export function profileLink(value: string) {
+  const link = value.trim().split(/[?#]/)[0];
+  const profile = link.match(/^(?:https?:\/\/)?(?:(?:www|m)\.)?soundcloud\.com\/([\w-]+)(?:\/likes)?\/?$/i);
+  if (profile) return 'https://soundcloud.com/' + profile[1];
+  const short = link.match(/^https:\/\/on\.soundcloud\.com\/([\w-]+)\/?$/i);
+  if (short) return 'https://on.soundcloud.com/' + short[1];
+  throw new ProviderError('Укажите ссылку на профиль SoundCloud', 'parse');
 }
 
-/** Лайки пользователя — требуют OAuth-токена. */
-export function likes(limit = 200): Promise<Track[]> {
-  return meCollection('/me/likes/tracks', limit);
+async function resolveProfile(value: string, signal?: AbortSignal) {
+  const link = profileLink(value);
+  if (!link.startsWith('https://on.soundcloud.com/')) return link;
+  const res = await fetch(link, { signal, headers: { 'User-Agent': UA } })
+    .catch(() => { throw new ProviderError('Не удалось открыть короткую ссылку', 'network'); });
+  if (!res.ok || !res.url) throw new ProviderError('Проверьте ссылку на профиль', 'unavailable');
+  return profileLink(res.url);
 }
 
-/** «Моя волна»: с токеном — персональный поток, без — тренды. */
-export async function homeFeed(limit = 8): Promise<Track[]> {
-  if (oauthToken) {
-    try {
-      const personal = await meCollection('/me/activities/tracks', limit);
-      if (personal.length > 0) return personal;
-    } catch {
-      // Протухший токен не должен оставлять главную пустой — показываем тренды.
-    }
+export async function publicLikes(value: string, signal?: AbortSignal, limit = Infinity): Promise<Track[]> {
+  const link = await resolveProfile(value, signal);
+  const cid = await getClientId().catch(error => {
+    if (error instanceof ProviderError) throw error;
+    throw new ProviderError('Нет соединения с SoundCloud', 'network');
+  });
+  const user = await getJson(`${API}/resolve?url=${encodeURIComponent(link)}&client_id=${cid}`, signal);
+  if (user.kind !== 'user' || typeof user.id !== 'number') {
+    throw new ProviderError('По ссылке нет профиля SoundCloud', 'unavailable');
   }
+  const result = new Map<string, Track>();
+  const cursors = new Set<string>();
+  let offset = '';
+  do {
+    cursors.add(offset);
+    const url = `${API}/users/${user.id}/track_likes?client_id=${cid}&limit=${Math.min(200, limit)}${offset}`;
+    const page = await getJson(url, signal);
+    if (!Array.isArray(page.collection)) throw new ProviderError('Нет списка лайков', 'parse');
+    for (const item of page.collection) {
+      const sc = asScTrack(item?.track ?? item);
+      if (!sc) continue;
+      const track = toTrack(sc);
+      result.set(track.id, track);
+      if (result.size >= limit) break;
+    }
+    // Используем только курсор, все запросы должны остаться на API SoundCloud.
+    const cursor = typeof page.next_href === 'string' && page.next_href.match(/[?&]offset=([^&#]+)/)?.[1];
+    offset = cursor ? '&offset=' + cursor : '';
+  } while (offset && !cursors.has(offset) && result.size < limit);
+  return [...result.values()];
+}
+
+/** Запасной набор для волны без истории и лайков. */
+export async function homeFeed(limit = 8): Promise<Track[]> {
   return charts(ALL_MUSIC_GENRE, 'trending music', limit);
 }
 
-function pickTranscoding(
-  transcodings: ScTranscoding[],
-  quality: StreamQuality,
-): ScTranscoding | undefined {
-  const hls = transcodings.filter((item) => item.format.protocol.includes('hls'));
-  const presets = quality === 'economy' ? ['aac_96k'] : ['aac_160k', 'abr_sq'];
-  for (const preset of presets) {
-    const found = hls.find((item) => item.preset === preset);
-    if (found) return found;
-  }
-  return hls[0];
+function streamCandidates(transcodings: ScTranscoding[], quality: StreamQuality) {
+  const presets = quality === 'economy' ? ['aac_96k'] : ['aac_160k', 'abr_sq', 'aac_96k'];
+  const rank = (item: ScTranscoding) => {
+    const index = presets.indexOf(item.preset ?? '');
+    return index < 0 ? presets.length : index;
+  };
+  return transcodings.filter(item => item.format.protocol.includes('hls'))
+    .sort((a, b) => rank(a) - rank(b));
+}
+
+export async function relatedTracks(seed: Track, limit = 24): Promise<Track[]> {
+  if (seed.provider !== 'soundcloud') return [];
+  const cid = await getClientId();
+  const data = await getJson(
+    `${API}/tracks/${encodeURIComponent(seed.id)}/related?client_id=${cid}&limit=${limit}`,
+  );
+  if (!Array.isArray(data.collection)) throw new ProviderError('Нет данных о похожих треках', 'parse');
+  return data.collection.map(asScTrack).filter((t): t is ScTrack => !!t).map(toTrack);
 }
 
 export const soundcloud: MusicProvider = {
@@ -193,19 +227,22 @@ export const soundcloud: MusicProvider = {
   search: searchTracks,
 
   async streamUrl(track, quality = 'high') {
+    if (track.blocked) throw new ProviderError('Трек недоступен в источнике', 'unavailable');
     const cid = await getClientId();
     const data = await getJson(`${API}/tracks/${track.id}?client_id=${cid}`);
     const full = asScTrack(data);
-    const transcodings = full?.media?.transcodings ?? [];
-    const chosen = pickTranscoding(transcodings, quality);
-
-    // Прогрессивных потоков SoundCloud больше не отдаёт — берём HLS (ExoPlayer его играет).
-    if (!chosen) throw new ProviderError('нет доступного потока (трек закрыт)', 'unavailable');
-
-    const resolved = await getJson(`${chosen.url}?client_id=${cid}`);
-    if (typeof resolved.url !== 'string') {
-      throw new ProviderError('пустой ответ на transcoding', 'parse');
+    if (!full) throw new ProviderError('Некорректный ответ о треке', 'parse');
+    if (isBlocked(full)) throw new ProviderError('Трек недоступен в источнике', 'unavailable');
+    // У доступного трека отдельное качество иногда возвращает 404.
+    for (const candidate of streamCandidates(full.media?.transcodings ?? [], quality)) {
+      try {
+        const resolved = await getJson(`${candidate.url}?client_id=${cid}`);
+        if (typeof resolved.url === 'string' && resolved.url) return resolved.url;
+        throw new ProviderError('пустой ответ на transcoding', 'parse');
+      } catch (error) {
+        if (!(error instanceof ProviderError) || error.kind !== 'unavailable') throw error;
+      }
     }
-    return resolved.url;
+    throw new ProviderError('нет доступного потока', 'unavailable');
   },
 };

@@ -29,13 +29,9 @@ GET https://api-v2.soundcloud.com/charts?kind=trending&genre=soundcloud:genres:a
 `soundcloud:genres:hiphoprap`, `soundcloud:genres:alternativerock`, `soundcloud:genres:ambient`,
 `soundcloud:genres:chillhop`, `soundcloud:genres:jazzblues`, `soundcloud:genres:classical`.
 
-## Персональный поток (с OAuth-токеном)
+## Публичные лайки
 
-```
-GET https://api-v2.soundcloud.com/me/activities/tracks?oauth_token=<token>&limit=<n>
-GET https://api-v2.soundcloud.com/me/likes/tracks?oauth_token=<token>&limit=<n>
-```
-Без токена — 401. Токен вводит пользователь в настройках.
+По ссылке на профиль Freefy получает страницы `track_likes`. Пользовательский токен SoundCloud не требуется. На главной похожие треки подбираются по истории, лайкам и оценкам.
 
 ## Поток (воспроизведение)
 

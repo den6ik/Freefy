@@ -1,0 +1,90 @@
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { AppState } from 'react-native';
+import { loadYandexList, parseYandexLink, type YandexList } from '../providers/yandexPublic.ts';
+import { ProviderError } from '../providers/types.ts';
+import { usePrefs } from './prefs.tsx';
+
+export type LinkedList = {
+  url: string;
+  likes: boolean;
+  loading: boolean;
+  list?: YandexList;
+  error?: string;
+};
+
+function useDownloads() {
+  const running = useRef(new Map<string, AbortController>());
+  const [results, setResults] = useState<Partial<Record<string, LinkedList>>>({});
+
+  const refresh = useCallback(async (url: string) => {
+    if (running.current.has(url)) return;
+    const controller = new AbortController();
+    running.current.set(url, controller);
+    const { signal } = controller;
+    try {
+      const { likes } = parseYandexLink(url);
+      setResults(old => ({ ...old, [url]: { url, likes, ...old[url], error: undefined, loading: true } }));
+      const list = await loadYandexList(url, signal);
+      if (!signal.aborted) setResults(old => ({ ...old, [url]: { url, list, likes: list.likes, loading: false } }));
+    } catch (reason) {
+      const error = reason instanceof ProviderError ? reason.message : 'Не удалось обновить плейлист.';
+      const inaccessible = reason instanceof ProviderError && reason.kind === 'unavailable';
+      if (!signal.aborted) setResults(old => ({
+        ...old, [url]: { url, likes: old[url]?.likes ?? false,
+          list: inaccessible ? undefined : old[url]?.list, error, loading: false },
+      }));
+    } finally {
+      if (running.current.get(url) === controller) running.current.delete(url);
+    }
+  }, []);
+
+  function forget(url: string) {
+    running.current.get(url)?.abort();
+    running.current.delete(url);
+    setResults(old => {
+      const { [url]: removed, ...rest } = old;
+      return rest;
+    });
+  }
+
+  useEffect(() => () => {
+    for (const controller of running.current.values()) controller.abort();
+    running.current.clear();
+  }, []);
+  return { results, refresh, forget };
+}
+
+export function useYandexLinks() {
+  const { prefs: { yandexLinks: links }, update } = usePrefs();
+  const { results, refresh, forget } = useDownloads();
+
+  useEffect(() => {
+    for (const url of links) if (!results[url]) void refresh(url);
+  }, [links, refresh, results]);
+
+  useEffect(() => {
+    if (!links.length) return;
+    let last = Date.now();
+    const sub = AppState.addEventListener('change', state => {
+      if (state !== 'active' || Date.now() - last < 300000) return;
+      last = Date.now();
+      for (const url of links) void refresh(url);
+    });
+    return () => sub.remove();
+  }, [links, refresh]);
+
+  function add(raw: string) {
+    const { url } = parseYandexLink(raw);
+    if (links.includes(url)) throw new ProviderError('Этот список уже добавлен.', 'unavailable');
+    update({ yandexLinks: [...links, url] });
+  }
+
+  function remove(url: string) {
+    forget(url);
+    update({ yandexLinks: links.filter(link => link !== url) });
+  }
+
+  const lists = useMemo(() => links.map(url => results[url]).filter(item => !!item), [links, results]);
+  const likes = useMemo(() => lists.flatMap(item => item.likes && item.list ? item.list.tracks : []), [lists]);
+  return { lists, likes, add, remove, refresh };
+}

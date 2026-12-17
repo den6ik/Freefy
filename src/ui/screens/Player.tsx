@@ -11,10 +11,11 @@ import type { Track } from '../../providers/types.ts';
 import { Cover, IconButton, SourceButton, feedback, styles } from '../components/Controls.tsx';
 import { ScalePress } from '../components/ScalePress.tsx';
 import { Slider } from '../components/Slider.tsx';
-import { EmptyState, SecondaryButton } from '../components/EmptyState.tsx';
+import { EmptyState } from '../components/EmptyState.tsx';
 import { TrackList } from '../components/TrackList.tsx';
 import { formatTime } from '../format.ts';
 import { color, motion, radius, size, space, type } from '../theme.ts';
+import { swipeDirection } from '../swipe.ts';
 
 export type PlayerView = 'mini' | 'full' | 'queue';
 type Frame = { width: number; height: number; bottom: number };
@@ -27,16 +28,38 @@ function PlayButton({ player, mini }: { player: Player; mini?: boolean }) {
   const label = error ? 'Повторить' : playing ? 'Пауза' : 'Воспроизвести';
   const reduced = useReducedMotion();
   return (
-    <ScalePress accessibilityLabel={label} disabled={loading || player.current?.blocked}
+    <ScalePress accessibilityLabel={label} disabled={(loading && !playing) || player.current?.blocked}
       onPress={() => { feedback(); if (error) retry(); else toggle(); }}
       style={mini ? styles.button : local.play}>
-      {loading ? <ActivityIndicator color={color.onAccent} /> : (
-        <Animated.View key={icon} entering={reduced ? undefined : FadeIn.duration(120)}>
+      {loading && !playing ? <ActivityIndicator color={color.onAccent} /> : (
+        <Animated.View key={icon} entering={reduced ? undefined : FadeIn.duration(120)}
+          exiting={reduced ? undefined : FadeOut.duration(120)}>
           <Icon name={icon} size={mini ? 24 : 32} color={color.onAccent} />
         </Animated.View>
       )}
     </ScalePress>
   );
+}
+
+function useTrackSwipe() {
+  const { queue, currentIndex, playList, next } = usePlayer();
+  const offset = useSharedValue(0);
+  const reduced = useReducedMotion();
+  const style = useAnimatedStyle(() => ({ transform: [{ translateX: offset.value }] }));
+  const gesture = Gesture.Pan().runOnJS(true).activeOffsetX([-12, 12]).failOffsetY([-16, 16])
+    .onUpdate(e => {
+      if (!reduced) offset.value = Math.max(-48, Math.min(48, e.translationX * 0.32));
+    })
+    .onEnd((e, success) => {
+      const direction = swipeDirection(e.translationX, e.translationY, e.velocityX);
+      if (!success || !direction || !queue.length) return;
+      feedback();
+      // Кнопка «Назад» может перемотать к началу, а жест всегда выбирает предыдущую запись.
+      if (direction === 'next') next();
+      else playList(queue, (currentIndex + queue.length - 1) % queue.length);
+    })
+    .onFinalize(() => { offset.value = reduced ? 0 : withTiming(0, { duration: 150 }); });
+  return { gesture, style };
 }
 
 function MiniPlayer({ track, open, bottom, progress }: {
@@ -51,13 +74,14 @@ function MiniPlayer({ track, open, bottom, progress }: {
   }, [loading, reduced, pulse]);
   const cover = useAnimatedStyle(() => ({ opacity: pulse.value }));
   const fade = useAnimatedStyle(() => ({ opacity: Math.max(0, 1 - progress.value * 2.5) }));
-  const up = Gesture.Pan().runOnJS(true).activeOffsetY(-10).onEnd(event => {
-    if (event.translationY < -24 || event.velocityY < -500) open();
+  const swipe = useTrackSwipe();
+  const up = Gesture.Pan().runOnJS(true).activeOffsetY(-12).failOffsetX([-12, 12]).onEnd((event, ok) => {
+    if (ok && (event.translationY < -24 || event.velocityY < -500)) open();
   });
   const ratio = durationSec ? Math.min(1, positionSec / durationSec) : 0;
   return (
-    <GestureDetector gesture={up}>
-      <Animated.View style={[local.mini, { bottom }, fade]}>
+    <GestureDetector gesture={Gesture.Race(swipe.gesture, up)}>
+      <Animated.View style={[local.mini, { bottom }, fade, swipe.style]}>
         <View style={[local.progress, { width: `${100 * ratio}%` }]} />
         <ScalePress flex onPress={error ? retry : open} style={local.summary}
           accessibilityLabel={(error ? 'Повторить: ' : 'Открыть плеер: ') + track.title}>
@@ -75,13 +99,34 @@ function MiniPlayer({ track, open, bottom, progress }: {
   );
 }
 
+function NowPlaying() {
+  const { wave } = usePlayer();
+  return <Text style={type.caption}>{wave.active ? 'Моя волна' : 'Сейчас играет'}</Text>;
+}
+
+function WaveFeedback() {
+  const { wave, next } = usePlayer();
+  if (!wave.active) return null;
+  return (
+    <View>
+      <View style={local.actions}>
+        <IconButton showLabel icon={wave.favorite ? 'heart' : 'heart-outline'} active={wave.favorite}
+          label={wave.favorite ? 'Нравится' : 'Больше такого'} onPress={() => { feedback(); wave.rate(true); }} />
+        <IconButton showLabel icon="thumb-down-outline" label="Не моё"
+          onPress={() => { feedback(); wave.rate(false); next(); }} />
+      </View>
+      {wave.error && <Text style={styles.error}>{wave.error}</Text>}
+    </View>
+  );
+}
+
 function Controls({ track, queue }: { track: Track; queue: () => void }) {
   const player = usePlayer();
   const { repeat, shuffle, positionSec, durationSec, loading, error } = player;
   const left = player.queue.length - player.currentIndex - 1;
   const repeatLabel = { off: 'Повтор выключен', one: 'Повтор трека', all: 'Повтор очереди' };
   return (
-    <View style={{ padding: space.xxl, gap: space.md }}>
+    <View style={{ paddingVertical: space.xxl, paddingHorizontal: space.lg, gap: space.md }}>
       <View>
         <Text style={type.title} numberOfLines={2}>{track.title}</Text>
         <Text style={[type.body, { color: color.accentText }]} numberOfLines={1}>{track.artist}</Text>
@@ -100,10 +145,13 @@ function Controls({ track, queue }: { track: Track; queue: () => void }) {
         <IconButton showLabel icon="playlist-music" label={left > 0 ? 'Очередь · ' + left : 'Очередь'} onPress={queue} />
         <SourceButton track={track} full />
       </View>
+      <WaveFeedback />
       {loading && <Text style={type.caption}>Подготовка потока…</Text>}
       {error && <View>
         <Text style={styles.error}>{error}</Text>
-        <SecondaryButton label="Повторить" onPress={player.retry} />
+        <ScalePress style={[styles.button, local.retry]} onPress={player.retry}>
+          <Text style={[type.label, { color: color.error }]}>Повторить</Text>
+        </ScalePress>
       </View>}
     </View>
   );
@@ -123,7 +171,8 @@ function Queue({ close }: { close: () => void }) {
           accessibilityLabel="Закрыть очередь" onPress={close} />
       </Animated.View>
       <Animated.View style={local.sheet}
-        entering={reduced ? FadeIn.duration(120) : SlideInDown.springify().damping(20).stiffness(200)}
+        entering={reduced ? FadeIn.duration(120) : SlideInDown.springify()
+          .damping(motion.sheet.damping).stiffness(motion.sheet.stiffness)}
         exiting={reduced ? FadeOut.duration(120) : SlideOutDown.duration(200)}>
         <GestureDetector gesture={down}>
           <View>
@@ -151,7 +200,7 @@ function usePanel(open: boolean, frame: Frame, close: () => void) {
     const target = open ? 1 : 0;
     progress.value = reduced ? target : withSpring(target, open ? motion.open : motion.close);
   }, [open, progress, reduced]);
-  const drag = Gesture.Pan().runOnJS(true).activeOffsetY(10)
+  const drag = Gesture.Pan().runOnJS(true).activeOffsetY(12).failOffsetX([-12, 12])
     .onUpdate(e => {
       if (!reduced) progress.value = Math.max(0, 1 - e.translationY / height);
     })
@@ -190,6 +239,7 @@ export function PlayerPanel(props: PanelProps) {
   const open = () => show('full');
   const queue = () => show('queue');
   const panel = usePanel(full, props, close);
+  const swipe = useTrackSwipe();
   if (!current) return null;
   return (
     <>
@@ -199,15 +249,17 @@ export function PlayerPanel(props: PanelProps) {
       <View style={StyleSheet.absoluteFill} pointerEvents={full ? 'auto' : 'none'} aria-hidden={!full}>
         <Animated.View style={[StyleSheet.absoluteFill, styles.screen, panel.backdrop]} />
         <View style={{ flex: 1 }} aria-hidden={view === 'queue'}>
-          <GestureDetector gesture={panel.drag}>
+          <GestureDetector gesture={Gesture.Race(swipe.gesture, panel.drag)}>
             <View>
               <Animated.View style={[styles.toolbar, panel.details]}>
                 <IconButton icon="chevron-down" label="Свернуть" onPress={close} />
-                <Text style={type.caption}>Сейчас играет</Text>
+                <NowPlaying />
                 <IconButton icon="playlist-music" label="Очередь" onPress={queue} />
               </Animated.View>
-              <Animated.View style={[local.artwork, panel.hero]}>
-                <Cover track={current} width={panel.side} round={0} />
+              <Animated.View style={swipe.style}>
+                <Animated.View style={[local.artwork, panel.hero]}>
+                  <Cover track={current} width={panel.side} round={0} />
+                </Animated.View>
               </Animated.View>
             </View>
           </GestureDetector>
@@ -234,6 +286,7 @@ const local = StyleSheet.create({
   artwork: { alignSelf: 'center', overflow: 'hidden' },
   controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm },
   actions: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  retry: { marginTop: space.sm, borderWidth: 1, borderColor: color.error, borderRadius: radius.sm },
   sheet: { position: 'absolute', bottom: 0, width: '100%', height: '75%', backgroundColor: color.surface3,
     borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },
   handle: { width: 32, height: 4, borderRadius: 2, alignSelf: 'center', marginTop: space.sm,

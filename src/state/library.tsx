@@ -2,8 +2,10 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { likes as fetchLikes } from '../providers/soundcloud.ts';
 import type { Track } from '../providers/types.ts';
+import { usePrefs } from './prefs.tsx';
+import { useRemoteLikes } from './useRemoteLikes.ts';
+import { useYandexLinks } from './useYandexLinks.ts';
 
 export type HistoryEntry = { track: Track; playedAt: number };
 
@@ -16,17 +18,12 @@ const MAX_HISTORY = 100;
 const AUDIO_EXTENSIONS = ['mp3', 'aac', 'm4a'];
 
 function parseLibrary(raw: string | null): StoredLibrary {
-  if (!raw) return EMPTY_LIBRARY;
-  try {
-    const value = JSON.parse(raw) as Partial<StoredLibrary>;
-    return {
-      likes: Array.isArray(value.likes) ? value.likes : [],
-      files: Array.isArray(value.files) ? value.files : [],
-      history: Array.isArray(value.history) ? value.history : [],
-    };
-  } catch {
-    return EMPTY_LIBRARY;
+  if (raw === null) return EMPTY_LIBRARY;
+  const value = JSON.parse(raw) as Partial<StoredLibrary>;
+  if (!Array.isArray(value.likes) || !Array.isArray(value.files) || !Array.isArray(value.history)) {
+    throw new Error('Не удалось прочитать библиотеку');
   }
+  return { likes: value.likes, files: value.files, history: value.history };
 }
 
 function baseName(name: string): string {
@@ -35,30 +32,27 @@ function baseName(name: string): string {
 
 type LibraryContextValue = {
   loaded: boolean;
+  storageError: string | null;
+  retryStorage: () => void;
   likes: Track[];
+  publicLikes: ReturnType<typeof useRemoteLikes>;
+  linkedMusic: ReturnType<typeof useYandexLinks>;
   files: Track[];
   history: HistoryEntry[];
-  importingLikes: boolean;
-  likesError: string | null;
-  likesMessage: string | null;
   filesError: string | null;
   filesMessage: string | null;
-  importLikes: (token: string) => Promise<void>;
   importFiles: () => Promise<void>;
   record: (track: Track) => void;
 };
 
 const LibraryContext = createContext<LibraryContextValue | null>(null);
 
-export function LibraryProvider({ children }: { children: ReactNode }) {
+function useStoredLibrary() {
   const [library, setLibrary] = useState<StoredLibrary>(EMPTY_LIBRARY);
   const latest = useRef(EMPTY_LIBRARY);
   const [loaded, setLoaded] = useState(false);
-  const [importingLikes, setImportingLikes] = useState(false);
-  const [likesError, setLikesError] = useState<string | null>(null);
-  const [likesMessage, setLikesMessage] = useState<string | null>(null);
-  const [filesError, setFilesError] = useState<string | null>(null);
-  const [filesMessage, setFilesMessage] = useState<string | null>(null);
+  const [failure, setFailure] = useState<'read' | 'write' | null>(null);
+  const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let alive = true;
@@ -67,9 +61,10 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
         if (!alive) return;
         latest.current = parseLibrary(raw);
         setLibrary(latest.current);
+        setFailure(null);
       })
       .catch(() => {
-        // Библиотека — не критичный путь: пустое состояние честнее падения.
+        if (alive) setFailure('read');
       })
       .finally(() => {
         if (alive) setLoaded(true);
@@ -77,44 +72,47 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     return () => {
       alive = false;
     };
-  }, []);
+  }, [attempt]);
 
   // Пока идёт импорт, плеер может записать новую историю.
   const persist = useCallback((patch: Partial<StoredLibrary>) => {
+    // После ошибки чтения запись истории не должна затереть библиотеку на диске.
+    if (!loaded || failure === 'read') return;
     const next = { ...latest.current, ...patch };
     latest.current = next;
     setLibrary(next);
-    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).catch(() => {
-      // Пишем молча: UI уже показывает применённое состояние.
-    });
-  }, []);
+    AsyncStorage.setItem(STORAGE_KEY, JSON.stringify(next)).then(
+      () => { if (next === latest.current) setFailure(null); },
+      () => { if (next === latest.current) setFailure('write'); },
+    );
+  }, [failure, loaded]);
+  const retryStorage = useCallback(() => {
+    if (failure === 'read') setAttempt(n => n + 1);
+    if (failure === 'write') persist({});
+  }, [failure, persist]);
+  const storageError = failure === 'read' ? 'Не удалось прочитать библиотеку'
+    : failure === 'write' ? 'Не удалось сохранить библиотеку' : null;
+  return { loaded, library, storageError, retryStorage, persist, latest };
+}
 
-  const importLikes = useCallback(
-    async (token: string) => {
-      setImportingLikes(true);
-      setLikesError(null);
-      setLikesMessage(null);
-      try {
-        const tracks = await fetchLikes(200);
-        if (tracks.length === 0) {
-          setLikesMessage('Лайков пока нет');
-          persist({ likes: [] });
-          return;
-        }
-        persist({ likes: tracks });
-        setLikesMessage(`Импортировано ${tracks.length} треков`);
-      } catch {
-        setLikesError(
-          token
-            ? 'Не удалось импортировать лайки. Проверьте токен.'
-            : 'Лайки не импортированы. Добавьте токен SoundCloud.',
-        );
-      } finally {
-        setImportingLikes(false);
-      }
-    },
-    [persist],
-  );
+export function LibraryProvider({ children }: { children: ReactNode }) {
+  const { loaded, library, storageError, retryStorage, persist, latest } = useStoredLibrary();
+  const { prefs } = usePrefs();
+  const publicLikes = useRemoteLikes(prefs.soundcloudProfile);
+  const linkedMusic = useYandexLinks();
+  const scLikes = publicLikes.connected ? publicLikes.tracks : library.likes;
+  const likes = useMemo(() => {
+    const seen = new Set<string>();
+    const music = linkedMusic.likes.filter(track => {
+      const id = track.id.split(':')[0];
+      if (seen.has(id)) return false;
+      seen.add(id);
+      return true;
+    });
+    return [...scLikes, ...music];
+  }, [scLikes, linkedMusic.likes]);
+  const [filesError, setFilesError] = useState<string | null>(null);
+  const [filesMessage, setFilesMessage] = useState<string | null>(null);
 
   const importFiles = useCallback(async () => {
     setFilesError(null);
@@ -171,27 +169,28 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const value = useMemo(
     () => ({
       loaded,
-      likes: library.likes,
+      storageError,
+      retryStorage,
+      likes,
+      publicLikes,
+      linkedMusic,
       files: library.files,
       history: library.history,
-      importingLikes,
-      likesError,
-      likesMessage,
       filesError,
       filesMessage,
-      importLikes,
       importFiles,
       record,
     }),
     [
       loaded,
+      storageError,
+      retryStorage,
       library,
-      importingLikes,
-      likesError,
-      likesMessage,
+      likes,
+      publicLikes,
+      linkedMusic,
       filesError,
       filesMessage,
-      importLikes,
       importFiles,
       record,
     ],

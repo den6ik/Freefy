@@ -1,6 +1,7 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { ScrollView, RefreshControl, Text, View } from 'react-native';
-import { charts, homeFeed, type Track } from '../../providers/index.ts';
+import { charts, type Track } from '../../providers/index.ts';
+import { suggestions } from '../../player/wave.ts';
 import { usePrefs } from '../../state/prefs.tsx';
 import { useLibrary } from '../../state/library.tsx';
 import { useSelection } from '../../player/PlayerProvider.tsx';
@@ -8,7 +9,8 @@ import { ArtworkCard, GenreCard, SectionCarousel } from '../components/SectionCa
 import { EmptyState, SecondaryButton } from '../components/EmptyState.tsx';
 import { LoadingRows, TrackList, trackKey, useTrackRow } from '../components/TrackList.tsx';
 import { SkeletonBlock } from '../components/Skeleton.tsx';
-import { styles } from '../components/Controls.tsx';
+import { WaveButton } from '../components/WaveButton.tsx';
+import { openSource, styles } from '../components/Controls.tsx';
 import { color, radius, size, space, type } from '../theme.ts';
 
 const genres = [
@@ -25,16 +27,23 @@ export type Genre = typeof genres[number];
 
 function useFeed(genre?: Genre) {
   const { prefs, loaded } = usePrefs();
+  const { history, likes, loaded: libraryLoaded } = useLibrary();
+  const latest = useRef(history);
+  // Не переставляем строки под пальцем, когда выбранный трек попадает в историю.
+  useEffect(() => { latest.current = history; }, [history]);
+  const { waveFavorites, waveExcluded } = prefs;
   const [tracks, setTracks] = useState<Track[]>([]);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(false);
   const [attempt, setAttempt] = useState(0);
   useEffect(() => {
-    if (!loaded) return;
+    if (!loaded || !libraryLoaded) return;
     let active = true;
     setLoading(true);
     setError(false);
-    const request = genre ? charts('soundcloud:genres:' + genre[1], genre[1] + ' music') : homeFeed(8);
+    const request = genre ? charts('soundcloud:genres:' + genre[1], genre[1] + ' music') :
+      suggestions({ history: latest.current.map(item => item.track), likes,
+        favorites: waveFavorites, excluded: waveExcluded });
     request.then(items => {
       if (active) setTracks(items.slice(0, genre ? 20 : 8));
     }).catch(() => {
@@ -43,7 +52,7 @@ function useFeed(genre?: Genre) {
       if (active) setLoading(false);
     });
     return () => { active = false; };
-  }, [attempt, loaded, genre, prefs.soundcloudToken]);
+  }, [attempt, loaded, libraryLoaded, genre, likes, waveFavorites, waveExcluded]);
   return { tracks, loading, error, retry: () => setAttempt(n => n + 1) };
 }
 
@@ -68,7 +77,7 @@ function Recent() {
   return (
     <SectionCarousel title="Недавно игравшее">
       {recent.map((track, i) => <ArtworkCard key={trackKey(track)} track={track}
-        onPress={() => playList(recent, i)} />)}
+        onPress={() => track.provider === 'yandex' ? openSource(track) : playList(recent, i)} />)}
     </SectionCarousel>
   );
 }
@@ -84,18 +93,19 @@ export function Home({ openGenre, settings }: HomeProps) {
     <ScrollView contentContainerStyle={{ paddingBottom: space.lg, gap: space.xxl }}
       refreshControl={<RefreshControl refreshing={feed.loading && !initial} onRefresh={feed.retry}
         tintColor={color.accentText} colors={[color.accent]} />}>
-      {loaded && !prefs.soundcloudToken && (
+      <WaveButton />
+      {loaded && !prefs.soundcloudProfile && (
         <View style={{ marginHorizontal: space.lg, padding: space.lg, borderRadius: radius.md,
           backgroundColor: color.surface }}>
-          <Text style={type.body}>Персональный поток и лайки появятся с токеном SoundCloud</Text>
+          <Text style={type.body}>Подключите публичные лайки SoundCloud по ссылке на профиль. Токен не нужен.</Text>
           <SecondaryButton label="Открыть настройки" onPress={settings} />
         </View>
       )}
       <View>
         <Text style={[type.titleSmall, styles.inset, { marginBottom: space.md }]}>
-          {prefs.soundcloudToken ? 'Моя волна' : 'Тренды'}
+          Предложенные треки
         </Text>
-        {(feed.error || !feed.tracks.length) && <FeedState feed={feed} title="Мою волну" />}
+        {(feed.error || !feed.tracks.length) && <FeedState feed={feed} title="предложенные треки" />}
         {feed.tracks.map((item, index) => <View key={trackKey(item) + index}>{row({ item, index })}</View>)}
       </View>
       <SectionCarousel title="Подборки по жанрам" cardWidth={size.genreCard.width}>

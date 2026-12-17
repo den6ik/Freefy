@@ -19,11 +19,11 @@ import { Settings } from './screens/Settings.tsx';
 import { PlayerPanel, type PlayerView } from './screens/Player.tsx';
 
 const tabs = [
-  { title: 'Моя волна', label: 'Главная', icon: 'home' },
+  { title: 'Freefy', label: 'Главная', icon: 'home' },
   { title: 'Поиск', label: 'Поиск', icon: 'magnify' },
   { title: 'Библиотека', label: 'Библиотека', icon: 'music-box-multiple' },
 ] as const;
-type Page = 'settings' | 'token' | Genre;
+type Page = 'settings' | 'profile' | Genre;
 type Navigation = { selected: number; select: (index: number) => void };
 
 function TabBar({ selected, select }: Navigation) {
@@ -34,7 +34,7 @@ function TabBar({ selected, select }: Navigation) {
         const active = selected === index;
         const tint = active ? color.accentText : color.textSecondary;
         return (
-          <ScalePress flex key={label} accessibilityRole="tab" accessibilityLabel={label}
+          <ScalePress flex key={label} accessibilityRole="tab" accessibilityLabel={label} selected={active}
             style={[styles.center, { height: size.tabBar }]} onPress={() => select(index)}>
             <Animated.View key={String(active)} entering={reduced ? undefined : FadeIn.duration(160)}>
               <Icon name={icon} color={tint} size={24} />
@@ -76,7 +76,7 @@ function Push({ page, back }: { page: Page; back: () => void }) {
         <IconButton label="Назад" icon="arrow-left" onPress={back} />
         <Text style={type.title}>{typeof page === 'string' ? 'Настройки' : page[0]}</Text>
       </View>
-      {typeof page === 'string' ? <Settings focusToken={page === 'token'} /> : <GenreScreen genre={page} />}
+      {typeof page === 'string' ? <Settings focusProfile={page === 'profile'} /> : <GenreScreen genre={page} />}
       <MiniSpace />
     </Animated.View>
   );
@@ -99,10 +99,10 @@ function Roots({ push, hidden }: { push: (page: Page) => void; hidden: boolean }
         <IconButton icon="cog" label="Настройки" onPress={() => push('settings')} />
       </View>
       <Tab active={selected === 0} direction={direction}>
-        <Home openGenre={push} settings={() => push('token')} />
+        <Home openGenre={push} settings={() => push('profile')} />
       </Tab>
       <Tab active={selected === 1} direction={direction}><Search /></Tab>
-      <Tab active={selected === 2} direction={direction}><Library settings={() => push('token')} /></Tab>
+      <Tab active={selected === 2} direction={direction}><Library settings={() => push('profile')} /></Tab>
       <MiniSpace />
       <TabBar selected={selected} select={select} />
     </View>

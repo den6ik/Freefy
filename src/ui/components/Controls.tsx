@@ -32,14 +32,15 @@ export function IconButton({ icon, label, onPress, active, showLabel, disabled }
   );
 }
 
+export function openSource(track: Track) {
+  if (track.provider === 'local') return Alert.alert('Локальный файл', track.url);
+  void Linking.openURL(track.url).catch(() => Alert.alert('Не удалось открыть источник'));
+}
+
 export function SourceButton({ track, full }: { track: Track; full?: boolean }) {
   const local = track.provider === 'local';
-  const open = () => {
-    if (local) return Alert.alert('Локальный файл', track.url);
-    void Linking.openURL(track.url).catch(() => Alert.alert('Не удалось открыть источник'));
-  };
   return (
-    <ScalePress onPress={open} accessibilityRole={local ? 'button' : 'link'}
+    <ScalePress onPress={() => openSource(track)} accessibilityRole={local ? 'button' : 'link'}
       accessibilityLabel={'Источник: ' + track.title} style={styles.button}>
       <Icon name={local ? 'file-music' : 'open-in-new'} size={full ? 24 : 20} color={color.accentText} />
       {full && <Text style={[type.label, { color: color.accentText }]}>Источник</Text>}

@@ -53,7 +53,7 @@ export function SegmentedControl<T extends string>({
             accessibilityState={{ selected: active }}
             onPress={() => onChange(option.value)}
           >
-            <Text style={[type.label, styles.label, active && styles.labelActive]}>{option.label}</Text>
+            <Text numberOfLines={1} adjustsFontSizeToFit style={[type.label, styles.label, active && styles.labelActive]}>{option.label}</Text>
           </Pressable>
         );
       })}

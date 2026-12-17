@@ -4,6 +4,7 @@ import Icon from '@expo/vector-icons/MaterialCommunityIcons';
 import { startActivityAsync } from 'expo-intent-launcher';
 import { usePrefs, type Prefs } from '../../state/prefs.tsx';
 import { useLibrary } from '../../state/library.tsx';
+import { profileLink } from '../../providers/soundcloud.ts';
 import { feedback, styles } from '../components/Controls.tsx';
 import { EmptyState, PrimaryButton, SecondaryButton } from '../components/EmptyState.tsx';
 import { GroupTitle, SettingRow } from '../components/SettingRow.tsx';
@@ -11,7 +12,8 @@ import { SegmentedControl } from '../components/SegmentedControl.tsx';
 import { Slider } from '../components/Slider.tsx';
 import { LoadingRows } from '../components/TrackList.tsx';
 import { color, space, type } from '../theme.ts';
-import { ImportStatus } from './Library.tsx';
+import { YandexLinks } from '../components/YandexLinks.tsx';
+import { ImportStatus, LibraryError, SyncStatus } from './Library.tsx';
 
 function Playback() {
   const { prefs, update } = usePrefs();
@@ -64,47 +66,49 @@ function Equalizer() {
   );
 }
 
-function TokenField({ yandex = false, focus }: { yandex?: boolean; focus?: boolean }) {
-  const { prefs, update, yandexToken, saveYandex } = usePrefs();
-  const { importLikes, importingLikes } = useLibrary();
-  const token = yandex ? yandexToken : prefs.soundcloudToken;
-  const [draft, setDraft] = useState(token);
-  const [failed, setFailed] = useState(false);
-  const label = yandex ? 'Токен Яндекс.Музыки' : 'Токен SoundCloud';
-  const dirty = draft.trim() !== token;
-  async function save() {
-    Keyboard.dismiss();
-    setFailed(false);
+function SoundCloudProfile({ focus }: { focus: boolean }) {
+  const { prefs, update } = usePrefs();
+  const [draft, setDraft] = useState(prefs.soundcloudProfile);
+  const [invalid, setInvalid] = useState(false);
+  const empty = !draft.trim();
+  const unchanged = draft.trim() === prefs.soundcloudProfile;
+  function save() {
     try {
-      if (yandex) await saveYandex(draft);
-      else update({ soundcloudToken: draft.trim() });
+      const link = empty ? '' : profileLink(draft);
+      Keyboard.dismiss();
+      update({ soundcloudProfile: link });
+      setDraft(link);
       feedback();
     } catch {
-      setFailed(true);
+      setInvalid(true);
     }
   }
   return (
     <View style={styles.inset}>
-      <Text style={[type.label, { marginVertical: space.sm }]}>{label}</Text>
-      <TextInput style={[styles.input, styles.inset, type.body, { color: color.text }]}
-        autoFocus={focus} accessibilityLabel={label} autoCorrect={false} autoCapitalize="none"
-        secureTextEntry placeholder="OAuth-токен" placeholderTextColor={color.textSecondary}
-        value={draft} onChangeText={setDraft} onSubmitEditing={save} />
-      <Text style={[type.caption, { marginTop: space.sm }]}>Токен хранится только на устройстве.</Text>
-      <SecondaryButton label="Сохранить токен" disabled={!dirty} onPress={save} />
-      {failed && <Text style={styles.error}>Не удалось сохранить токен</Text>}
-      {!yandex && <>
-        <PrimaryButton label="Импортировать лайки" onPress={() => importLikes(token)}
-          disabled={!token || dirty || importingLikes} />
-        <ImportStatus />
-      </>}
+      <Text style={[type.label, { marginVertical: space.sm }]}>Ссылка на профиль SoundCloud</Text>
+      <TextInput autoFocus={focus} style={[styles.input, styles.inset, type.body, { color: color.text }]}
+        accessibilityLabel="Ссылка на профиль SoundCloud" placeholder="https://soundcloud.com/имя"
+        placeholderTextColor={color.textSecondary} keyboardType="url" autoCapitalize="none" autoCorrect={false}
+        value={draft} onChangeText={value => { setDraft(value); setInvalid(false); }} onSubmitEditing={save} />
+      {invalid && <Text style={styles.error}>Укажите ссылку на профиль или его страницу Likes.</Text>}
+      <Text style={[type.caption, { marginTop: space.sm }]}>
+        В SoundCloud откройте профиль → Поделиться → Скопировать ссылку. Публичные лайки доступны бесплатно без токена.
+      </Text>
+      {unchanged && prefs.soundcloudProfile ?
+        <SecondaryButton label="Отключить профиль" onPress={() => {
+          setDraft('');
+          update({ soundcloudProfile: '' });
+        }} /> :
+        <PrimaryButton label={empty && prefs.soundcloudProfile ? 'Отключить профиль' : 'Подключить профиль'}
+          disabled={unchanged} onPress={save} />}
+      <SyncStatus />
     </View>
   );
 }
 
-export function Settings({ focusToken }: { focusToken: boolean }) {
+export function Settings({ focusProfile }: { focusProfile: boolean }) {
   const { loaded, error, reload } = usePrefs();
-  const { importFiles } = useLibrary();
+  const { importFiles, storageError } = useLibrary();
   if (!loaded) return <LoadingRows />;
   if (error) return <EmptyState icon="alert-circle" title={error} actionLabel="Повторить" onAction={reload} />;
   return (
@@ -113,14 +117,13 @@ export function Settings({ focusToken }: { focusToken: boolean }) {
       <Playback />
       <Equalizer />
       <GroupTitle>Лайки SoundCloud</GroupTitle>
-      <TokenField focus={focusToken} />
+      <SoundCloudProfile focus={focusProfile} />
+      <YandexLinks />
       <GroupTitle>Файлы</GroupTitle>
-      <SettingRow icon="folder-plus" title="Импортировать файлы" onPress={importFiles}
+      {storageError ? <LibraryError /> : <SettingRow icon="folder-plus" title="Импортировать файлы" onPress={importFiles}
         description="Выберите свои файлы MP3 или AAC."
-        trailing={<Icon name="chevron-right" size={24} color={color.textSecondary} />} />
-      <View style={styles.inset}><ImportStatus files /></View>
-      <GroupTitle>Яндекс.Музыка</GroupTitle>
-      <TokenField yandex />
+        trailing={<Icon name="chevron-right" size={24} color={color.textSecondary} />} />}
+      {!storageError && <View style={styles.inset}><ImportStatus /></View>}
     </ScrollView>
   );
 }
