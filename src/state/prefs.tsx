@@ -11,6 +11,7 @@ export type Prefs = {
   crossfadeSec: number;
   yandexLinks: string[];
   soundcloudProfile: string;
+  soundcloudHintSeen: boolean;
   waveFavorites: string[];
   waveExcluded: string[];
 };
@@ -21,6 +22,7 @@ export const DEFAULT_PREFS: Prefs = {
   crossfadeSec: 0,
   yandexLinks: [],
   soundcloudProfile: '',
+  soundcloudHintSeen: false,
   waveFavorites: [],
   waveExcluded: [],
 };
@@ -44,6 +46,7 @@ function parsePrefs(raw: string | null): Prefs {
       yandexLinks: Array.isArray(value.yandexLinks)
         ? [...new Set(value.yandexLinks.filter(item => typeof item === 'string'))] : [],
       soundcloudProfile: typeof value.soundcloudProfile === 'string' ? value.soundcloudProfile : '',
+      soundcloudHintSeen: value.soundcloudHintSeen === true,
       waveFavorites: trackKeys(value.waveFavorites),
       waveExcluded: trackKeys(value.waveExcluded),
     };
