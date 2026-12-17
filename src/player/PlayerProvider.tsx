@@ -5,6 +5,8 @@ import type { AudioPlayer } from 'expo-audio';
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { streamUrl } from '../providers/index.ts';
+import { playbackTrack } from '../providers/match.ts';
+import { ProviderError } from '../providers/types.ts';
 import type { Track } from '../providers/types.ts';
 import { useLibrary } from '../state/library.tsx';
 import { usePrefs } from '../state/prefs.tsx';
@@ -20,6 +22,7 @@ const android = Platform.OS === 'android';
 const supportsLockScreen = !android || !isRunningInExpoGo();
 
 type PlayerContextValue = {
+  source: Track | null;
   queue: Track[];
   current: Track | null;
   currentIndex: number;
@@ -60,6 +63,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [index, setIndex] = useState(-1);
   const [activeSlot, setActiveSlot] = useState<Slot>(0);
   const [starting, setStarting] = useState(false);
+  const [source, setSource] = useState<Track | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
 
@@ -128,6 +132,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       clearFade();
       setError(null);
       setStarting(true);
+      setSource(null);
       indexRef.current = target;
       setIndex(target);
 
@@ -139,15 +144,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         player.pause();
         other.pause();
         // Ссылка на поток короткоживущая — резолвим в момент старта (AGENTS.md).
-        const url = await streamUrl(track, prefsRef.current.quality);
+        const found = await playbackTrack(track);
+        if (token !== loadTokenRef.current) return;
+        const url = await streamUrl(found, prefsRef.current.quality);
         if (token !== loadTokenRef.current) return;
         player.replace({ uri: url });
         player.volume = 1;
         player.play();
-        recordRef.current(track);
+        setSource(found);
+        recordRef.current(found);
         media?.show(player, track);
-      } catch {
-        if (token === loadTokenRef.current) setError('Не удалось воспроизвести');
+      } catch (reason) {
+        if (token !== loadTokenRef.current) return;
+        setError(track.provider === 'yandex' && reason instanceof ProviderError && reason.kind === 'unavailable'
+          ? 'Не найдено в SoundCloud' : 'Не удалось воспроизвести');
       } finally {
         if (token === loadTokenRef.current) setStarting(false);
       }
@@ -227,7 +237,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const incoming = slots[toSlot];
 
     try {
-      const url = await streamUrl(track, prefsRef.current.quality);
+      const found = await playbackTrack(track);
+      if (token !== loadTokenRef.current || !outgoing.playing) return;
+      const url = await streamUrl(found, prefsRef.current.quality);
       if (token !== loadTokenRef.current || !outgoing.playing) return;
       if (list !== queueRef.current || repeatRef.current === 'one') return;
       const seconds = overlapSeconds(outgoing.duration, outgoing.currentTime, prefsRef.current.crossfadeSec);
@@ -240,7 +252,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setActiveSlot(toSlot);
       indexRef.current = target;
       setIndex(target);
-      recordRef.current(track);
+      setSource(found);
+      recordRef.current(found);
       media?.show(incoming, track);
 
       fadeVolumes(outgoing, incoming, seconds);
@@ -394,6 +407,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       queue,
       current,
       currentIndex: index,
+      source,
       playing: !starting && !failure && activeStatus.playing,
       loading,
       error: failure,
@@ -417,6 +431,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       index,
       activeStatus.playing,
       activeStatus.currentTime,
+      source,
       loading,
       failure,
       starting,

@@ -7,7 +7,7 @@ const tracks: Track[] = ['a', 'b', 'c', 'd'].map(id => ({
 }));
 const original = arrange(tracks, tracks[2], false);
 const external: Track = { ...tracks[0], provider: 'yandex' };
-assert.deepEqual(arrange([external, ...tracks], tracks[2], false), original);
+assert.deepEqual(arrange([external, ...tracks], external, false).queue, [external, ...original.queue]);
 assert.deepEqual(original.queue.map(track => track.id), ['a', 'c', 'd']);
 assert.equal(original.index, 1);
 assert.equal(arrange(tracks, tracks[1], true).index, -1);

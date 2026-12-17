@@ -6,7 +6,6 @@ import { space, type } from '../theme.ts';
 import { TrackRow } from './TrackRow.tsx';
 import { Appear } from './Appear.tsx';
 import { SkeletonRow } from './Skeleton.tsx';
-import { openSource } from './Controls.tsx';
 
 export function LoadingRows({ count = 6 }: { count?: number }) {
   return <View>{Array.from({ length: count }, (_, i) => <SkeletonRow key={i} />)}</View>;
@@ -27,7 +26,6 @@ export function trackKey(track: Track) {
 export function useTrackRow({ tracks, compact, group }: ListProps) {
   const { current, playList } = useSelection();
   function select(track: Track, index: number) {
-    if (track.provider === 'yandex') return openSource(track);
     playList(tracks, index);
   }
   return function row({ item, index }: { item: Track; index: number }) {

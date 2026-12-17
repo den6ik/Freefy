@@ -17,7 +17,7 @@ export function nextIndexFor(length: number, index: number, repeat: RepeatMode) 
 
 // При перемешивании текущий трек остаётся первым, порядок в панели совпадает с воспроизведением.
 export function arrange(tracks: Track[], current: Track, shuffle: boolean) {
-  const playable = tracks.filter(track => !track.blocked && track.provider !== 'yandex');
+  const playable = tracks.filter(track => !track.blocked);
   const index = playable.indexOf(current);
   if (!shuffle || index < 0) return { queue: playable, index };
   [playable[0], playable[index]] = [playable[index], playable[0]];

@@ -11,7 +11,7 @@ import { ScalePress } from '../components/ScalePress.tsx';
 import { LoadingRows, TrackList, trackKey, useTrackRow } from '../components/TrackList.tsx';
 import { SkeletonBlock } from '../components/Skeleton.tsx';
 import { WaveButton } from '../components/WaveButton.tsx';
-import { IconButton, openSource, styles } from '../components/Controls.tsx';
+import { IconButton, styles } from '../components/Controls.tsx';
 import { color, radius, size, space, type } from '../theme.ts';
 
 const genres = [
@@ -78,7 +78,7 @@ function Recent() {
   return (
     <SectionCarousel title="Недавно игравшее">
       {recent.map((track, i) => <ArtworkCard key={trackKey(track)} track={track}
-        onPress={() => track.provider === 'yandex' ? openSource(track) : playList(recent, i)} />)}
+        onPress={() => playList(recent, i)} />)}
     </SectionCarousel>
   );
 }

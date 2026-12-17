@@ -157,10 +157,13 @@ function Controls({ track, queue }: { track: Track; queue: () => void }) {
       </View>
       <View style={local.actions}>
         <IconButton showLabel icon="playlist-music" label={left > 0 ? 'Очередь · ' + left : 'Очередь'} onPress={queue} />
-        <SourceButton track={track} full />
+        <SourceButton track={player.source ?? track} full />
       </View>
       <WaveFeedback />
-      <Download track={track} />
+      {track.provider === 'yandex' && <Text style={type.caption}>
+        {player.source ? 'Воспроизведение из SoundCloud' : loading ? 'Поиск в SoundCloud…' : 'Яндекс Музыка'}
+      </Text>}
+      <Download track={player.source ?? track} />
       {loading && <Text style={type.caption}>Подготовка потока…</Text>}
       {error && <View>
         <Text style={styles.error}>{error}</Text>
