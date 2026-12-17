@@ -6,6 +6,7 @@ import type { Track } from '../providers/types.ts';
 import { usePrefs } from './prefs.tsx';
 import { useRemoteLikes } from './useRemoteLikes.ts';
 import { useYandexLinks } from './useYandexLinks.ts';
+import { saveAudio } from './download.ts';
 
 export type HistoryEntry = { track: Track; playedAt: number };
 
@@ -42,6 +43,8 @@ type LibraryContextValue = {
   filesError: string | null;
   filesMessage: string | null;
   importFiles: () => Promise<void>;
+  download: (source: string | Track) => Promise<void>;
+  downloading: boolean;
   record: (track: Track) => void;
 };
 
@@ -113,6 +116,28 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   }, [scLikes, linkedMusic.likes]);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [filesMessage, setFilesMessage] = useState<string | null>(null);
+  const [downloading, setDownloading] = useState(false);
+  const busy = useRef(false);
+  const download = useCallback(async (source: string | Track) => {
+    if (busy.current || !loaded || storageError) return;
+    busy.current = true;
+    setDownloading(true);
+    setFilesError(null);
+    setFilesMessage(null);
+    try {
+      const saved = await saveAudio(source, latest.current.files);
+      const rest = latest.current.files.filter(t => t.provider !== saved.provider || t.id !== saved.id);
+      persist({ files: [saved, ...rest] });
+      setFilesMessage('Сохранено в «Файлы» · ' + saved.title);
+    } catch {
+      setFilesError(typeof source === 'string'
+        ? 'Не удалось скачать. Проверьте прямую ссылку на аудиофайл и свободное место.'
+        : 'SoundCloud не отдал оригинал. Проверьте доступ к скачиванию на странице трека.');
+    } finally {
+      busy.current = false;
+      setDownloading(false);
+    }
+  }, [loaded, storageError, persist, latest]);
 
   const importFiles = useCallback(async () => {
     setFilesError(null);
@@ -179,6 +204,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       filesError,
       filesMessage,
       importFiles,
+      downloading,
+      download,
       record,
     }),
     [
@@ -192,6 +219,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       filesError,
       filesMessage,
       importFiles,
+      downloading,
+      download,
       record,
     ],
   );

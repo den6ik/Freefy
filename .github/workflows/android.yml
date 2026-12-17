@@ -1,0 +1,47 @@
+name: Freefy Android
+on:
+  push:
+    tags: ['freefy-v*']
+permissions:
+  contents: write
+jobs:
+  apk:
+    if: github.event.repository.private
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 17
+      - run: npm ci --no-audit --no-fund
+      - name: Проверки
+        run: |
+          npm run typecheck
+          for test in scripts/check-*.mts; do node "$test"; done
+          git apply --reverse --check patches/expo-audio-58.0.12.patch
+      - name: Сборка для телефонов ARM64
+        env:
+          NODE_ENV: production
+        run: |
+          npx expo prebuild --platform android --no-install
+          cd android
+          chmod +x gradlew
+          ./gradlew :app:assembleRelease -PreactNativeArchitectures=arm64-v8a --max-workers=2
+          cp app/build/outputs/apk/release/app-release.apk ../Freefy-arm64.apk
+      - name: Личная сборка в приватном репозитории
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          test "$(gh repo view --json visibility -q .visibility)" = PRIVATE
+          sha256sum Freefy-arm64.apk > SHA256SUMS
+          gh release create "$GITHUB_REF_NAME" Freefy-arm64.apk SHA256SUMS --verify-tag \
+            --title "Freefy · $GITHUB_REF_NAME" --prerelease \
+            --notes "Android ARM64 для личной проверки. Системное управление, рекомендации и офлайн-файлы. Используется стандартная тестовая подпись Expo."

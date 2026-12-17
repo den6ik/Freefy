@@ -52,6 +52,8 @@ type ScTrack = {
   permalink_url: string;
   duration?: number;
   artwork_url?: string | null;
+  downloadable?: boolean;
+  has_downloads_left?: boolean;
   access?: string;
   policy?: string;
   user?: { username?: string; avatar_url?: string };
@@ -106,6 +108,7 @@ function toTrack(track: ScTrack): Track {
     artwork: artwork ? artwork.replace('-large', '-t500x500') : undefined,
     durationMs: track.duration,
     url: track.permalink_url,
+    downloadable: track.downloadable === true && track.has_downloads_left !== false,
     blocked: isBlocked(track) || undefined,
   };
 }

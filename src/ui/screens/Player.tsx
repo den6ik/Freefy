@@ -1,4 +1,4 @@
-import { useEffect } from 'react';
+import { memo, useEffect } from 'react';
 import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Icon from '@expo/vector-icons/MaterialCommunityIcons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -7,6 +7,8 @@ import Animated, {
   useSharedValue, withRepeat, withSpring, withTiming, type SharedValue,
 } from 'react-native-reanimated';
 import { usePlayer, useSelection } from '../../player/PlayerProvider.tsx';
+import { useLibrary } from '../../state/library.tsx';
+import { originalUrl } from '../../state/offline.ts';
 import type { Track } from '../../providers/types.ts';
 import { Cover, IconButton, SourceButton, feedback, styles } from '../components/Controls.tsx';
 import { ScalePress } from '../components/ScalePress.tsx';
@@ -120,6 +122,18 @@ function WaveFeedback() {
   );
 }
 
+const Download = memo(function Download({ track }: { track: Track }) {
+  const { download, downloading, files, filesError } = useLibrary();
+  if (!originalUrl(track)) return null;
+  const saved = files.some(t => t.provider === track.provider && t.id === track.id);
+  if (saved) return <Text style={type.caption}>Сохранено в библиотеке · Файлы</Text>;
+  if (downloading) return <ActivityIndicator color={color.accentText} />;
+  return <View>
+    <IconButton showLabel icon="download" label="Скачать оригинал" onPress={() => void download(track)} />
+    {filesError && <Text style={styles.error}>{filesError}</Text>}
+  </View>;
+});
+
 function Controls({ track, queue }: { track: Track; queue: () => void }) {
   const player = usePlayer();
   const { repeat, shuffle, positionSec, durationSec, loading, error } = player;
@@ -146,6 +160,7 @@ function Controls({ track, queue }: { track: Track; queue: () => void }) {
         <SourceButton track={track} full />
       </View>
       <WaveFeedback />
+      <Download track={track} />
       {loading && <Text style={type.caption}>Подготовка потока…</Text>}
       {error && <View>
         <Text style={styles.error}>{error}</Text>

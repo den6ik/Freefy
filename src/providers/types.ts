@@ -15,6 +15,7 @@ export type Track = {
   url: string;
   /** Локальный файл пользователя: играется напрямую, без сети. */
   localUri?: string;
+  downloadable?: boolean;
   /** Трек есть в выдаче, но источник его не отдаёт для воспроизведения. */
   blocked?: boolean;
 };

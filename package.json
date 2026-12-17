@@ -3,7 +3,17 @@
   "version": "0.1.0",
   "main": "index.ts",
   "private": true,
+  "expo": {
+    "autolinking": {
+      "android": {
+        "buildFromSource": [
+          "expo-audio"
+        ]
+      }
+    }
+  },
   "scripts": {
+    "postinstall": "node scripts/patch-audio.cjs",
     "start": "expo start",
     "android": "expo start --android",
     "web": "expo start --web",
@@ -15,8 +25,9 @@
     "@react-native-async-storage/async-storage": "2.2.0",
     "expo": "~58.1.3",
     "expo-asset": "~58.0.21",
-    "expo-audio": "~58.0.12",
+    "expo-audio": "58.0.12",
     "expo-document-picker": "~58.0.5",
+    "expo-file-system": "~58.0.18",
     "expo-font": "~58.0.12",
     "expo-haptics": "~58.0.8",
     "expo-intent-launcher": "~58.0.3",

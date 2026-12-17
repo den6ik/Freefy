@@ -12,6 +12,7 @@ const providers: Record<PlayableSource, MusicProvider> = { soundcloud, local };
 
 export function streamUrl(track: Track, quality: StreamQuality) {
   if (track.provider === 'yandex') throw new ProviderError('Откройте трек в Яндекс Музыке.', 'unavailable');
+  if (track.localUri) return local.streamUrl(track, quality);
   return providers[track.provider].streamUrl(track, quality);
 }
 

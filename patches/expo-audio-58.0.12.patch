@@ -1,0 +1,88 @@
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+index fb2d0b5..121231e 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
+@@ -70,4 +70,11 @@ class AudioPlayer(
+   override val serviceConnection = AudioPlaybackServiceConnection(WeakReference(this), appContext)
+
++  // Очередью управляет Freefy. В самом ExoPlayer лежит только текущий поток.
++  override val supportsNextTrack get() = lockScreenOptions?.showNextTrack == true
++  override val supportsPreviousTrack get() = lockScreenOptions?.showPreviousTrack == true
++
++  override fun nextTrack() = emit("freefyTrack", "next")
++  override fun previousTrack() = emit("freefyTrack", "previous")
++
+   override val isLive: Boolean
+     get() = ref.isCurrentMediaItemLive
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+index 53c36f7..e27fac7 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
+@@ -297,5 +297,5 @@ class AudioControlsService : MediaSessionService() {
+           .setDisplayName("Previous Track")
+           .setEnabled(true)
+-          .setSessionCommand(SessionCommand(ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
++          .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
+           .setSlots(CommandButton.SLOT_BACK)
+           .build()
+@@ -339,5 +339,5 @@ class AudioControlsService : MediaSessionService() {
+           .setDisplayName("Next Track")
+           .setEnabled(true)
+-          .setSessionCommand(SessionCommand(ACTION_NEXT_TRACK, Bundle.EMPTY))
++          .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
+           .setSlots(CommandButton.SLOT_FORWARD)
+           .build()
+@@ -420,6 +420,19 @@ class AudioControlsService : MediaSessionService() {
+       }
+
++      override fun seekToNext() = playable.nextTrack()
++      override fun seekToNextMediaItem() = playable.nextTrack()
++      override fun seekToPrevious() = playable.previousTrack()
++      override fun seekToPreviousMediaItem() = playable.previousTrack()
++
++      override fun isCommandAvailable(command: Int) = availableCommands.contains(command)
++
+       override fun getAvailableCommands(): Player.Commands {
+         val commands = super.getAvailableCommands().buildUpon()
++        if (playable.supportsNextTrack) {
++          commands.add(Player.COMMAND_SEEK_TO_NEXT).add(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM)
++        }
++        if (playable.supportsPreviousTrack) {
++          commands.add(Player.COMMAND_SEEK_TO_PREVIOUS).add(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM)
++        }
+         if (isLive) {
+           commands.remove(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+@@ -460,4 +473,5 @@ class AudioControlsService : MediaSessionService() {
+         val session = MediaSession.Builder(context, sessionPlayer)
+           .setId("ExpoAudioLockScreenSession_${playable.player.hashCode()}")
++          .apply { buildContentIntent()?.let { setSessionActivity(it) } }
+           .setCallback(AudioMediaSessionCallback(this@AudioControlsService))
+           .build()
+@@ -540,4 +554,5 @@ class AudioControlsService : MediaSessionService() {
+         val session = MediaSession.Builder(context, sessionPlayer)
+           .setId("ExpoAudioLockScreenSession_${playable.player.hashCode()}")
++          .apply { buildContentIntent()?.let { setSessionActivity(it) } }
+           .setCallback(AudioMediaSessionCallback(this@AudioControlsService))
+           .build()
+@@ -625,4 +640,8 @@ class AudioControlsService : MediaSessionService() {
+     }
+
++    if (postUpdate) {
++      if (artworkUrl != currentArtworkUrl) currentArtwork = null
++      postOrStartForegroundNotification(startInForeground = false)
++    }
+     loadArtworkFromUrl(artworkUrl) { bitmap ->
+       currentArtwork = bitmap
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
+@@ -83,4 +83,9 @@ internal class MetadataInjectingPlayer(
+     private val listener: Player.Listener
+   ) : Player.Listener by listener {
++    // При смене потока ExoPlayer сообщает только о своих командах, без очереди Freefy.
++    override fun onAvailableCommandsChanged(availableCommands: Player.Commands) {
++      listener.onAvailableCommandsChanged(this@MetadataInjectingPlayer.availableCommands)
++    }
++
+     override fun onMediaMetadataChanged(mediaMetadata: MediaMetadata) {
+       listener.onMediaMetadataChanged(this@MetadataInjectingPlayer.mediaMetadata)

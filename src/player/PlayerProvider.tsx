@@ -2,7 +2,7 @@ import { setAudioModeAsync, useAudioPlayer, useAudioPlayerStatus } from 'expo-au
 import { isRunningInExpoGo } from 'expo';
 import { Platform } from 'react-native';
 import type { AudioPlayer } from 'expo-audio';
-import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
 import { streamUrl } from '../providers/index.ts';
 import type { Track } from '../providers/types.ts';
@@ -10,34 +10,14 @@ import { useLibrary } from '../state/library.tsx';
 import { usePrefs } from '../state/prefs.tsx';
 
 import { arrange, nextIndexFor, overlapSeconds, type RepeatMode } from './queue.ts';
+import { createSystemMedia, listenForTracks, type TrackCommand } from './systemMedia.ts';
 import { useWave, type WaveAction } from './useWave.ts';
 type Slot = 0 | 1;
 
 const SEEK_BACK_SEC = 3;
 // Служба воспроизведения из app.json добавляется при нативной сборке. В Expo Go на Android её нет.
-const supportsLockScreen = Platform.OS !== 'android' || !isRunningInExpoGo();
-
-function lockScreen(player: AudioPlayer, track: Track) {
-  if (!supportsLockScreen) return;
-  try {
-    player.setActiveForLockScreen(true, {
-      title: track.title,
-      artist: track.artist,
-      artworkUrl: track.artwork,
-    });
-  } catch {
-    // На вебе и в симуляторе lock screen недоступен — это не ошибка воспроизведения.
-  }
-}
-
-function clearLockScreen(player: AudioPlayer) {
-  if (!supportsLockScreen) return;
-  try {
-    player.clearLockScreenControls();
-  } catch {
-    // см. lockScreen
-  }
-}
+const android = Platform.OS === 'android';
+const supportsLockScreen = !android || !isRunningInExpoGo();
 
 type PlayerContextValue = {
   queue: Track[];
@@ -75,6 +55,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const statusB = useAudioPlayerStatus(playerB);
 
   const slots = useMemo(() => [playerA, playerB] as const, [playerA, playerB]);
+  const [media] = useState(() => supportsLockScreen ? createSystemMedia(android) : null);
   const [queue, setQueue] = useState<Track[]>([]);
   const [index, setIndex] = useState(-1);
   const [activeSlot, setActiveSlot] = useState<Slot>(0);
@@ -135,7 +116,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   useEffect(() => () => {
     loadTokenRef.current++;
     clearFade();
-  }, [clearFade]);
+    media?.clear();
+  }, [clearFade, media]);
 
   const playAt = useCallback(
     async (target: number) => {
@@ -156,8 +138,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       try {
         player.pause();
         other.pause();
-        clearLockScreen(other);
-        clearLockScreen(player);
         // Ссылка на поток короткоживущая — резолвим в момент старта (AGENTS.md).
         const url = await streamUrl(track, prefsRef.current.quality);
         if (token !== loadTokenRef.current) return;
@@ -165,14 +145,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         player.volume = 1;
         player.play();
         recordRef.current(track);
-        lockScreen(player, track);
+        media?.show(player, track);
       } catch {
         if (token === loadTokenRef.current) setError('Не удалось воспроизвести');
       } finally {
         if (token === loadTokenRef.current) setStarting(false);
       }
     },
-    [clearFade, slots],
+    [clearFade, media, slots],
   );
 
   const commitWave = useCallback((tracks: Track[], action: WaveAction) => {
@@ -261,14 +241,13 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       indexRef.current = target;
       setIndex(target);
       recordRef.current(track);
-      clearLockScreen(outgoing);
-      lockScreen(incoming, track);
+      media?.show(incoming, track);
 
       fadeVolumes(outgoing, incoming, seconds);
     } catch {
       // Не удалось подготовить следующий поток: дождёмся didJustFinish и переключимся жёстко.
     }
-  }, [fadeVolumes, slots]);
+  }, [fadeVolumes, media, slots]);
 
   const seek = useCallback(async (seconds: number) => {
     const player = slots[activeRef.current];
@@ -330,6 +309,18 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const loading =
     !failure && (starting || (current !== null && (!activeStatus.isLoaded || activeStatus.isBuffering)));
 
+  useEffect(() => {
+    if (failure) media?.clear();
+  }, [failure, media]);
+
+  // Системная пауза приходит прямо в ExoPlayer, минуя кнопку Freefy.
+  useEffect(() => {
+    if (!fadeTimerRef.current || activeStatus.playing || activeStatus.isBuffering) return;
+    // Сразу после смены слота React ещё может хранить статус предыдущего потока.
+    const player = slots[activeSlot];
+    if (player.isLoaded && !player.playing) cancelFade();
+  }, [activeSlot, activeStatus, cancelFade, slots]);
+
   const toggle = useCallback(() => {
     if (!current) {
       if (queueRef.current.length > 0) {
@@ -371,6 +362,15 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const target = (indexRef.current - 1 + length) % length;
     void playAt(target);
   }, [activeStatus.currentTime, current, failure, loading, playAt, seek]);
+
+  const onTrackCommand = useEffectEvent((command: TrackCommand) => {
+    if (command === 'next') next();
+    if (command === 'previous') prev();
+  });
+
+  useEffect(() => {
+    if (android && media) return listenForTracks(slots[activeSlot], onTrackCommand);
+  }, [activeSlot, media, slots]);
 
   const cycleRepeat = useCallback(() => {
     setRepeat((currentRepeat) => {

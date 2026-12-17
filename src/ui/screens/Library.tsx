@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { ActivityIndicator, Text, View } from 'react-native';
+import { ActivityIndicator, Text, TextInput, View } from 'react-native';
 import { useLibrary } from '../../state/library.tsx';
 import { historyGroup } from '../format.ts';
 import { color, space, type } from '../theme.ts';
@@ -24,11 +24,10 @@ export function LibraryError() {
 }
 
 export function ImportStatus() {
-  const { filesError: error, filesMessage: message, importFiles } = useLibrary();
+  const { filesError: error, filesMessage: message } = useLibrary();
   if (error) return (
     <View>
       <Text style={styles.error}>{error}</Text>
-      <SecondaryButton label="Повторить" onPress={importFiles} />
     </View>
   );
   if (!message) return null;
@@ -73,9 +72,26 @@ function Likes({ settings }: { settings: () => void }) {
     group={grouped ? i => likes[i].provider === 'yandex' ? 'Яндекс Музыка' : 'SoundCloud' : undefined} />;
 }
 
+function OfflineFiles() {
+  const [url, setUrl] = useState('');
+  const { files, download, downloading, importFiles } = useLibrary();
+  const save = () => { if (url.trim()) void download(url); };
+  return <TrackList tracks={files} header={<View style={[styles.inset, { gap: space.sm }]}>
+    <Text style={type.titleSmall}>Слушать офлайн</Text>
+    <TextInput value={url} onChangeText={setUrl} style={[styles.input, type.body, { color: color.text }]}
+      accessibilityLabel="Ссылка на аудиофайл" placeholder="https://…/track.mp3" autoCapitalize="none"
+      placeholderTextColor={color.textSecondary} autoCorrect={false} keyboardType="url" onSubmitEditing={save} />
+    {downloading ? <ActivityIndicator color={color.accentText} /> :
+      !!url.trim() && <SecondaryButton label="Скачать по ссылке" onPress={save} />}
+    <SecondaryButton label="Импортировать файлы" onPress={importFiles} />
+    <ImportStatus />
+  </View>} empty={<EmptyState icon="folder-music" title="Локальных файлов нет"
+    text="Добавьте файл с устройства или прямую ссылку на разрешённый для скачивания оригинал." />} />;
+}
+
 export function Library({ settings }: { settings: () => void }) {
   const [section, setSection] = useState<Section>('likes');
-  const { history, files, loaded, importFiles, filesError, storageError } = useLibrary();
+  const { history, loaded, storageError } = useLibrary();
   if (!loaded) return <LoadingRows />;
   if (storageError) return <LibraryError />;
   return (
@@ -88,16 +104,11 @@ export function Library({ settings }: { settings: () => void }) {
         <Likes settings={settings} />
       </View>
       {section === 'playlists' && <Playlists />}
-      <View style={{ flex: 1, display: section === 'files' ? 'flex' : 'none' }}>
-        <TrackList tracks={files} header={<View style={styles.inset}><ImportStatus /></View>}
-          empty={filesError ? undefined : <EmptyState icon="folder-music" title="Локальных файлов нет"
-            text="Добавьте свои файлы MP3 или AAC." actionLabel="Импортировать файлы" onAction={importFiles} />} />
-      </View>
-      <View style={{ flex: 1, display: section === 'history' ? 'flex' : 'none' }}>
+      {section === 'files' && <OfflineFiles />}
+      {section === 'history' &&
         <TrackList tracks={history.map(entry => entry.track)} group={i => historyGroup(history[i].playedAt)}
           empty={<EmptyState icon="history" title="История пуста"
-            text="Здесь появятся треки, которые вы послушаете." />} />
-      </View>
+            text="Здесь появятся треки, которые вы послушаете." />} />}
     </View>
   );
 }
