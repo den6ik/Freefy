@@ -30,6 +30,8 @@ media.show(a, track);
 dispatch?.('next');
 media.show(a, { ...track, title: 'B', artwork: undefined });
 dispatch?.('previous');
+dispatch?.('like');
+dispatch?.('download');
 stop();
 assert.equal(dispatch, undefined);
 media.show(b, track);
@@ -42,8 +44,12 @@ assert.deepEqual(calls, [
   'next',
   ['A', 'update', { ...meta, title: 'B', artworkUrl: undefined }],
   'previous',
+  'like',
+  'download',
   ['A', 'clear'],
   ['B', 'start', true, meta, buttons],
   ['B', 'clear'],
 ]);
+media.show(a, track, { liked: true, canDownload: false });
+assert.deepEqual(calls.at(-1), ['A', 'start', true, { ...meta, liked: true, canDownload: false }, buttons]);
 console.log('Медиасессия Android, команды, обновление обложки и смена плеера проверены');

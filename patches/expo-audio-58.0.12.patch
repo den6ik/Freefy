@@ -1,5 +1,5 @@
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
-index fb2d0b5..121231e 100644
+index 21da4d4..0450d87 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioPlayer.kt
 @@ -70,4 +70,11 @@ class AudioPlayer(
@@ -14,25 +14,78 @@ index fb2d0b5..121231e 100644
 +
    override val isLive: Boolean
      get() = ref.isCurrentMediaItemLive
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
+index b6b3b73..8802672 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
+@@ -58,5 +58,7 @@ class Metadata(
+   @Field val artist: String?,
+   @Field val albumTitle: String?,
+-  @Field val artworkUrl: URL?
++  @Field val artworkUrl: URL?,
++  @Field val liked: Boolean = false,
++  @Field val canDownload: Boolean = false
+ ) : Record
+
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-index 53c36f7..e27fac7 100644
+index b5a4994..1ebdbc3 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioControlsService.kt
-@@ -297,5 +297,5 @@ class AudioControlsService : MediaSessionService() {
+@@ -91,4 +91,5 @@ class AudioControlsService : MediaSessionService() {
+           }
+
++        ACTION_LIKE, ACTION_DOWNLOAD -> freefyAction(intent?.action ?: return@launch)
+         ACTION_SEEK_FORWARD -> seekForward()
+         ACTION_SEEK_BACKWARD -> seekBackward()
+@@ -263,4 +264,10 @@ class AudioControlsService : MediaSessionService() {
+       }
+
++      val liked = currentMetadata?.liked == true
++      builder.addAction(if (liked) android.R.drawable.btn_star_big_on else android.R.drawable.btn_star_big_off,
++        if (liked) "Убрать лайк" else "Нравится", buildActionPendingIntent(ACTION_LIKE))
++      if (currentMetadata?.canDownload == true) {
++        builder.addAction(android.R.drawable.stat_sys_download, "Скачать", buildActionPendingIntent(ACTION_DOWNLOAD))
++      }
+       style.setShowActionsInCompactView(*compactViewIndices.toIntArray())
+     }
+@@ -297,5 +304,5 @@ class AudioControlsService : MediaSessionService() {
            .setDisplayName("Previous Track")
            .setEnabled(true)
 -          .setSessionCommand(SessionCommand(ACTION_PREVIOUS_TRACK, Bundle.EMPTY))
 +          .setPlayerCommand(Player.COMMAND_SEEK_TO_PREVIOUS)
            .setSlots(CommandButton.SLOT_BACK)
            .build()
-@@ -339,5 +339,5 @@ class AudioControlsService : MediaSessionService() {
+@@ -339,5 +346,5 @@ class AudioControlsService : MediaSessionService() {
            .setDisplayName("Next Track")
            .setEnabled(true)
 -          .setSessionCommand(SessionCommand(ACTION_NEXT_TRACK, Bundle.EMPTY))
 +          .setPlayerCommand(Player.COMMAND_SEEK_TO_NEXT)
            .setSlots(CommandButton.SLOT_FORWARD)
            .build()
-@@ -420,6 +420,19 @@ class AudioControlsService : MediaSessionService() {
+@@ -355,4 +362,22 @@ class AudioControlsService : MediaSessionService() {
+     }
+
++    val liked = currentMetadata?.liked == true
++    mediaButtons.add(
++      CommandButton.Builder(if (liked) CommandButton.ICON_HEART_FILLED else CommandButton.ICON_HEART_UNFILLED)
++        .setDisplayName(if (liked) "Убрать лайк" else "Нравится")
++        .setSessionCommand(SessionCommand(ACTION_LIKE, Bundle.EMPTY))
++        .setSlots(CommandButton.SLOT_OVERFLOW)
++        .build()
++    )
++    if (currentMetadata?.canDownload == true) {
++      mediaButtons.add(
++        CommandButton.Builder(CommandButton.ICON_UNDEFINED)
++          .setCustomIconResId(android.R.drawable.stat_sys_download)
++          .setDisplayName("Скачать")
++          .setSessionCommand(SessionCommand(ACTION_DOWNLOAD, Bundle.EMPTY))
++          .setSlots(CommandButton.SLOT_OVERFLOW)
++          .build()
++      )
++    }
+     session.setCustomLayout(mediaButtons)
+     session.setMediaButtonPreferences(mediaButtons)
+@@ -420,6 +445,19 @@ class AudioControlsService : MediaSessionService() {
        }
 
 +      override fun seekToNext() = playable.nextTrack()
@@ -52,19 +105,40 @@ index 53c36f7..e27fac7 100644
 +        }
          if (isLive) {
            commands.remove(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
-@@ -460,4 +473,5 @@ class AudioControlsService : MediaSessionService() {
+@@ -460,4 +498,5 @@ class AudioControlsService : MediaSessionService() {
          val session = MediaSession.Builder(context, sessionPlayer)
            .setId("ExpoAudioLockScreenSession_${playable.player.hashCode()}")
 +          .apply { buildContentIntent()?.let { setSessionActivity(it) } }
            .setCallback(AudioMediaSessionCallback(this@AudioControlsService))
            .build()
-@@ -540,4 +554,5 @@ class AudioControlsService : MediaSessionService() {
+@@ -490,5 +529,6 @@ class AudioControlsService : MediaSessionService() {
+     }
+     currentMetadata = metadata
+-    sessionMetadataPlayer?.updateMetadata(metadata)
++    sessionMetadataPlayer?.updateMetadata(metadata)
++    updateSessionCustomLayout(playable.player.isPlaying)
+     updateArtwork(metadata)
+   }
+@@ -540,4 +580,5 @@ class AudioControlsService : MediaSessionService() {
          val session = MediaSession.Builder(context, sessionPlayer)
            .setId("ExpoAudioLockScreenSession_${playable.player.hashCode()}")
 +          .apply { buildContentIntent()?.let { setSessionActivity(it) } }
            .setCallback(AudioMediaSessionCallback(this@AudioControlsService))
            .build()
-@@ -625,4 +640,8 @@ class AudioControlsService : MediaSessionService() {
+@@ -576,4 +617,12 @@ class AudioControlsService : MediaSessionService() {
+   }
+
++  fun freefyAction(action: String) {
++    val player = currentPlayable as? expo.modules.audio.AudioPlayer ?: return
++    if (action == ACTION_LIKE) player.emit("freefyTrack", "like")
++    if (action == ACTION_DOWNLOAD && currentMetadata?.canDownload == true) {
++      player.emit("freefyTrack", "download")
++    }
++  }
++
+   fun nextTrack() {
+     currentPlayable?.takeIf { it.supportsNextTrack }?.nextTrack()
+@@ -625,4 +674,8 @@ class AudioControlsService : MediaSessionService() {
      }
 
 +    if (postUpdate) {
@@ -73,7 +147,35 @@ index 53c36f7..e27fac7 100644
 +    }
      loadArtworkFromUrl(artworkUrl) { bitmap ->
        currentArtwork = bitmap
+@@ -692,4 +745,6 @@ class AudioControlsService : MediaSessionService() {
+     const val ACTION_SEEK_FORWARD = "expo.modules.audio.action.SEEK_FORWARD"
+     const val ACTION_SEEK_BACKWARD = "expo.modules.audio.action.SEEK_BACKWARD"
++    const val ACTION_LIKE = "com.den6ik.freefy.LIKE"
++    const val ACTION_DOWNLOAD = "com.den6ik.freefy.DOWNLOAD"
+     const val ACTION_NEXT_TRACK = "expo.modules.audio.action.NEXT_TRACK"
+     const val ACTION_PREVIOUS_TRACK = "expo.modules.audio.action.PREVIOUS_TRACK"
+diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
+index ee83be1..e5d98ca 100644
+--- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
++++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/AudioMediaSessionCallback.kt
+@@ -37,4 +37,6 @@ class AudioMediaSessionCallback(
+
+       val availableSessionCommands = MediaSession.ConnectionResult.DEFAULT_SESSION_COMMANDS.buildUpon()
++        .add(SessionCommand(AudioControlsService.ACTION_LIKE, Bundle.EMPTY))
++        .add(SessionCommand(AudioControlsService.ACTION_DOWNLOAD, Bundle.EMPTY))
+         .add(SessionCommand(AudioControlsService.ACTION_SEEK_BACKWARD, Bundle.EMPTY))
+         .add(SessionCommand(AudioControlsService.ACTION_SEEK_FORWARD, Bundle.EMPTY))
+@@ -65,4 +67,8 @@ class AudioMediaSessionCallback(
+   ): ListenableFuture<SessionResult> {
+     return when (command.customAction) {
++      AudioControlsService.ACTION_LIKE, AudioControlsService.ACTION_DOWNLOAD -> {
++        service.freefyAction(command.customAction)
++        Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS))
++      }
+       AudioControlsService.ACTION_SEEK_FORWARD -> {
+         service.seekForward()
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
+index fbf9d76..05c54a6 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
 @@ -83,4 +83,9 @@ internal class MetadataInjectingPlayer(

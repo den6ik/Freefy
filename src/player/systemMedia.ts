@@ -1,7 +1,7 @@
 import type { AudioPlayer } from 'expo-audio';
 import type { Track } from '../providers/types.ts';
 
-export type TrackCommand = 'next' | 'previous';
+export type TrackCommand = 'next' | 'previous' | 'like' | 'download';
 type AndroidPlayer = {
   addListener(event: 'freefyTrack', handler: (command: TrackCommand) => void): { remove(): void };
 };
@@ -24,8 +24,8 @@ export function createSystemMedia(android: boolean) {
     active = undefined;
   }
 
-  function show(player: AudioPlayer, track: Track) {
-    const metadata = { title: track.title, artist: track.artist, artworkUrl: track.artwork };
+  function show(player: AudioPlayer, track: Track, actions?: { liked: boolean; canDownload: boolean }) {
+    const metadata = { title: track.title, artist: track.artist, artworkUrl: track.artwork, ...actions };
     try {
       // Сохраняем токен MediaSession при смене потока, чтобы оболочка не убирала островок.
       if (android && active === player) {

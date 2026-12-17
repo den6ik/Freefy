@@ -1,5 +1,5 @@
 import { memo, useEffect } from 'react';
-import { ActivityIndicator, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
+import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Icon from '@expo/vector-icons/MaterialCommunityIcons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
 import Animated, {
@@ -95,6 +95,7 @@ function MiniPlayer({ track, open, bottom, progress }: {
             </Text>
           </View>
         </ScalePress>
+        <TrackActions mini />
         <PlayButton player={player} mini />
       </Animated.View>
     </GestureDetector>
@@ -112,7 +113,7 @@ function WaveFeedback() {
   return (
     <View>
       <View style={local.actions}>
-        <IconButton showLabel icon={wave.favorite ? 'heart' : 'heart-outline'} active={wave.favorite}
+        <IconButton showLabel icon="thumb-up-outline" active={wave.favorite}
           label={wave.favorite ? 'Нравится' : 'Больше такого'} onPress={() => { feedback(); wave.rate(true); }} />
         <IconButton showLabel icon="thumb-down-outline" label="Не моё"
           onPress={() => { feedback(); wave.rate(false); next(); }} />
@@ -122,15 +123,30 @@ function WaveFeedback() {
   );
 }
 
-const Download = memo(function Download({ track }: { track: Track }) {
-  const { download, downloading, files, filesError } = useLibrary();
-  if (!originalUrl(track)) return null;
-  const saved = files.some(t => t.provider === track.provider && t.id === track.id);
-  if (saved) return <Text style={type.caption}>Сохранено в библиотеке · Файлы</Text>;
-  if (downloading) return <ActivityIndicator color={color.accentText} />;
+function TrackActions({ mini = false }: { mini?: boolean }) {
+  const { liked, saved, source, saveTrack, toggleLike } = usePlayer();
+  return <ActionButtons mini={mini} liked={liked} saved={saved} track={source}
+    saveTrack={saveTrack} toggleLike={toggleLike} />;
+}
+
+const ActionButtons = memo(function ActionButtons({ mini, liked, saved, track, saveTrack, toggleLike }: {
+  mini: boolean; liked: boolean; saved: boolean; track: Track | null; saveTrack: () => void; toggleLike: () => void;
+}) {
+  const { downloading, filesError } = useLibrary();
+  const available = !!track && !!originalUrl(track);
+  const buttons = <>
+    <IconButton icon={liked ? 'heart' : 'heart-outline'} active={liked} showLabel={!mini}
+      disabled={!track} label={liked ? 'Убрать лайк' : 'Нравится'} onPress={() => { feedback(); toggleLike(); }} />
+    <IconButton icon={saved ? 'check-circle' : downloading ? 'progress-download' : 'download'}
+      active={saved} disabled={!track || saved || downloading} showLabel={!mini}
+      label={saved ? 'Офлайн' : downloading ? 'Загрузка' : 'Скачать'}
+      onPress={() => available ? saveTrack() : Alert.alert('Скачивание недоступно',
+        'У этой записи нет доступного оригинала. Прямую ссылку на аудиофайл можно добавить в разделе «Файлы».')} />
+  </>;
+  if (mini) return buttons;
   return <View>
-    <IconButton showLabel icon="download" label="Скачать оригинал" onPress={() => void download(track)} />
-    {filesError && <Text style={styles.error}>{filesError}</Text>}
+    <View style={local.actions}>{buttons}</View>
+    {available && !saved && filesError && <Text style={styles.error}>{filesError}</Text>}
   </View>;
 });
 
@@ -163,7 +179,7 @@ function Controls({ track, queue }: { track: Track; queue: () => void }) {
       {track.provider === 'yandex' && <Text style={type.caption}>
         {player.source ? 'Воспроизведение из SoundCloud' : loading ? 'Поиск в SoundCloud…' : 'Яндекс Музыка'}
       </Text>}
-      <Download track={player.source ?? track} />
+      <TrackActions />
       {loading && <Text style={type.caption}>Подготовка потока…</Text>}
       {error && <View>
         <Text style={styles.error}>{error}</Text>

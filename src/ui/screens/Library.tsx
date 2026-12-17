@@ -69,7 +69,7 @@ function Likes({ settings }: { settings: () => void }) {
     </View>
     {linked.map(item => <LinkRow key={item.url} item={item} />)}
   </View>} empty={syncing || failed ? undefined : empty}
-    group={grouped ? i => likes[i].provider === 'yandex' ? 'Яндекс Музыка' : 'SoundCloud' : undefined} />;
+    group={grouped ? i => ({ yandex: 'Яндекс Музыка', local: 'Файлы', soundcloud: 'SoundCloud' })[likes[i].provider] : undefined} />;
 }
 
 function OfflineFiles() {

@@ -9,6 +9,7 @@ import { playbackTrack } from '../providers/match.ts';
 import { ProviderError } from '../providers/types.ts';
 import type { Track } from '../providers/types.ts';
 import { useLibrary } from '../state/library.tsx';
+import { originalUrl } from '../state/offline.ts';
 import { usePrefs } from '../state/prefs.tsx';
 
 import { arrange, nextIndexFor, overlapSeconds, type RepeatMode } from './queue.ts';
@@ -22,6 +23,10 @@ const android = Platform.OS === 'android';
 const supportsLockScreen = !android || !isRunningInExpoGo();
 
 type PlayerContextValue = {
+  liked: boolean;
+  saved: boolean;
+  toggleLike: () => void;
+  saveTrack: () => void;
   source: Track | null;
   queue: Track[];
   current: Track | null;
@@ -51,7 +56,7 @@ const SelectionContext = createContext<Selection | null>(null);
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const { prefs, update: updatePrefs } = usePrefs();
-  const { record } = useLibrary();
+  const { record, ownLikes, toggleLike: changeLike, files, download, downloading } = useLibrary();
   const playerA = useAudioPlayer(null, { updateInterval: 250 });
   const playerB = useAudioPlayer(null, { updateInterval: 250 });
   const statusA = useAudioPlayerStatus(playerA);
@@ -153,7 +158,6 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         player.play();
         setSource(found);
         recordRef.current(found);
-        media?.show(player, track);
       } catch (reason) {
         if (token !== loadTokenRef.current) return;
         setError(track.provider === 'yandex' && reason instanceof ProviderError && reason.kind === 'unavailable'
@@ -162,7 +166,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         if (token === loadTokenRef.current) setStarting(false);
       }
     },
-    [clearFade, media, slots],
+    [clearFade, slots],
   );
 
   const commitWave = useCallback((tracks: Track[], action: WaveAction) => {
@@ -254,13 +258,12 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       setIndex(target);
       setSource(found);
       recordRef.current(found);
-      media?.show(incoming, track);
 
       fadeVolumes(outgoing, incoming, seconds);
     } catch {
       // Не удалось подготовить следующий поток: дождёмся didJustFinish и переключимся жёстко.
     }
-  }, [fadeVolumes, media, slots]);
+  }, [fadeVolumes, slots]);
 
   const seek = useCallback(async (seconds: number) => {
     const player = slots[activeRef.current];
@@ -376,9 +379,28 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     void playAt(target);
   }, [activeStatus.currentTime, current, failure, loading, playAt, seek]);
 
+  const { liked, saved } = useMemo(() => {
+    const same = (t: Track) => t.provider === source?.provider && t.id === source.id;
+    return { liked: ownLikes.some(same), saved: !!source?.localUri || files.some(same) };
+  }, [source, ownLikes, files]);
+  const canDownload = !!source && !saved && !downloading && !!originalUrl(source);
+  const toggleLike = useCallback(() => {
+    if (source) changeLike(source);
+  }, [source, changeLike]);
+  const saveTrack = useCallback(() => {
+    if (source && canDownload) void download(source);
+  }, [source, canDownload, download]);
+
+  useEffect(() => {
+    if (!media || !current || !source || failure || starting) return;
+    media.show(slots[activeSlot], current, android ? { liked, canDownload } : undefined);
+  }, [activeSlot, slots, current, source, failure, starting, media, liked, canDownload]);
+
   const onTrackCommand = useEffectEvent((command: TrackCommand) => {
     if (command === 'next') next();
     if (command === 'previous') prev();
+    if (command === 'like') toggleLike();
+    if (command === 'download') saveTrack();
   });
 
   useEffect(() => {
@@ -407,6 +429,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       queue,
       current,
       currentIndex: index,
+      liked,
+      saved,
+      toggleLike,
+      saveTrack,
       source,
       playing: !starting && !failure && activeStatus.playing,
       loading,
@@ -431,6 +457,10 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       index,
       activeStatus.playing,
       activeStatus.currentTime,
+      liked,
+      saved,
+      toggleLike,
+      saveTrack,
       source,
       loading,
       failure,

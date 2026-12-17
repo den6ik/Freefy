@@ -36,6 +36,8 @@ type LibraryContextValue = {
   storageError: string | null;
   retryStorage: () => void;
   likes: Track[];
+  ownLikes: Track[];
+  toggleLike: (track: Track) => void;
   publicLikes: ReturnType<typeof useRemoteLikes>;
   linkedMusic: ReturnType<typeof useYandexLinks>;
   files: Track[];
@@ -103,17 +105,21 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const { prefs } = usePrefs();
   const publicLikes = useRemoteLikes(prefs.soundcloudProfile);
   const linkedMusic = useYandexLinks();
-  const scLikes = publicLikes.connected ? publicLikes.tracks : library.likes;
+  const toggleLike = useCallback((track: Track) => {
+    const current = latest.current.likes;
+    const rest = current.filter(t => t.provider !== track.provider || t.id !== track.id);
+    persist({ likes: rest.length === current.length ? [track, ...current] : rest });
+  }, [latest, persist]);
   const likes = useMemo(() => {
     const seen = new Set<string>();
-    const music = linkedMusic.likes.filter(track => {
-      const id = track.id.split(':')[0];
+    const remote = publicLikes.connected ? publicLikes.tracks : [];
+    return [...library.likes, ...remote, ...linkedMusic.likes].filter(track => {
+      const id = track.provider + ':' + (track.provider === 'yandex' ? track.id.split(':')[0] : track.id);
       if (seen.has(id)) return false;
       seen.add(id);
       return true;
     });
-    return [...scLikes, ...music];
-  }, [scLikes, linkedMusic.likes]);
+  }, [library.likes, publicLikes.connected, publicLikes.tracks, linkedMusic.likes]);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [filesMessage, setFilesMessage] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -197,6 +203,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       storageError,
       retryStorage,
       likes,
+      ownLikes: library.likes,
+      toggleLike,
       publicLikes,
       linkedMusic,
       files: library.files,
@@ -214,6 +222,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       retryStorage,
       library,
       likes,
+      toggleLike,
       publicLikes,
       linkedMusic,
       filesError,
