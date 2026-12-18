@@ -2,6 +2,13 @@ import type { Track } from '../providers/types.ts';
 
 export type RepeatMode = 'off' | 'all' | 'one';
 
+// Пока плеер не начал воспроизведение, можно сменить качество без потери позиции.
+export function retryDelay(status: { error?: string | null; isBuffering: boolean; playing: boolean; currentTime: number }) {
+  if (status.currentTime > 0) return;
+  if (status.error) return 0;
+  if (status.isBuffering && status.playing) return 15000;
+}
+
 // Подготовка потока занимает время. За это время трек может закончиться или пользователь перемотает назад.
 export function overlapSeconds(duration: number, position: number, fade: number) {
   const remaining = duration - position;

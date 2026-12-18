@@ -17,6 +17,14 @@ export function streamUrl(track: Track, quality: StreamQuality) {
   return providers[track.provider].streamUrl(track, quality);
 }
 
+export async function otherVersion(track: Track, quality: StreamQuality) {
+  if (track.localUri || track.provider !== 'soundcloud') return;
+  const alternative = await findSoundCloudTrack({ ...track, ...track.yandexQuery }, track.id);
+  if (!alternative) return;
+  const found = { ...alternative, yandexUrl: track.yandexUrl, yandexQuery: track.yandexQuery };
+  return { found, url: await streamUrl(found, quality) };
+}
+
 export async function resolvePlayback(track: Track, quality: StreamQuality) {
   const found = await playbackTrack(track);
   try {
@@ -25,10 +33,9 @@ export async function resolvePlayback(track: Track, quality: StreamQuality) {
     const yandexUrl = track.provider === 'yandex' ? track.url : track.yandexUrl;
     if (!yandexUrl || track.localUri || !(reason instanceof ProviderError) || reason.kind !== 'unavailable') throw reason;
     // Поиск иногда показывает запись, для которой API трека уже не отдаёт полный поток.
-    const alternative = await findSoundCloudTrack({ ...track, ...track.yandexQuery }, found.id);
-    if (!alternative) throw reason;
-    const replacement = { ...alternative, yandexUrl, yandexQuery: track.yandexQuery };
-    return { found: replacement, url: await streamUrl(replacement, quality) };
+    const replacement = await otherVersion({ ...track, provider: 'soundcloud', id: found.id, yandexUrl }, quality);
+    if (!replacement) throw reason;
+    return replacement;
   }
 }
 

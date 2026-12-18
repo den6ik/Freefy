@@ -1,4 +1,4 @@
-import { memo, useEffect } from 'react';
+import { memo, useEffect, useState } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Icon from '@expo/vector-icons/MaterialCommunityIcons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -150,6 +150,19 @@ const ActionButtons = memo(function ActionButtons({ mini, liked, saved, track, s
   </View>;
 });
 
+function VersionButton({ player }: { player: Player }) {
+  const [searching, setSearching] = useState(false);
+  if (player.source?.provider !== 'soundcloud' || player.source.localUri) return null;
+  async function change() {
+    setSearching(true);
+    const message = await player.switchVersion();
+    setSearching(false);
+    if (message) Alert.alert('Другая версия', message);
+  }
+  return <IconButton showLabel icon="swap-horizontal" label={searching ? 'Поиск…' : 'Другая версия'}
+    disabled={searching || player.loading} onPress={change} />;
+}
+
 function Controls({ track, queue }: { track: Track; queue: () => void }) {
   const player = usePlayer();
   const { repeat, shuffle, positionSec, durationSec, loading, error } = player;
@@ -173,6 +186,7 @@ function Controls({ track, queue }: { track: Track; queue: () => void }) {
       </View>
       <View style={local.actions}>
         <IconButton showLabel icon="playlist-music" label={left > 0 ? 'Очередь · ' + left : 'Очередь'} onPress={queue} />
+        <VersionButton player={player} />
         <SourceButton track={player.source ?? track} full />
       </View>
       <WaveFeedback />
@@ -320,7 +334,7 @@ const local = StyleSheet.create({
     alignItems: 'center', justifyContent: 'center' },
   artwork: { alignSelf: 'center', overflow: 'hidden' },
   controls: { flexDirection: 'row', alignItems: 'center', justifyContent: 'center', gap: space.sm },
-  actions: { flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' },
+  actions: { flexDirection: 'row', flexWrap: 'wrap', justifyContent: 'space-between', alignItems: 'center' },
   retry: { marginTop: space.sm, borderWidth: 1, borderColor: color.error, borderRadius: radius.sm },
   sheet: { position: 'absolute', bottom: 0, width: '100%', height: '75%', backgroundColor: color.surface3,
     borderTopLeftRadius: radius.lg, borderTopRightRadius: radius.lg },

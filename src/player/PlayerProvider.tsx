@@ -4,17 +4,20 @@ import { Platform } from 'react-native';
 import type { AudioPlayer } from 'expo-audio';
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { resolvePlayback } from '../providers/index.ts';
+import { otherVersion, resolvePlayback } from '../providers/index.ts';
 import { ProviderError } from '../providers/types.ts';
-import type { Track } from '../providers/types.ts';
+import type { StreamQuality, Track } from '../providers/types.ts';
 import { useLibrary } from '../state/library.tsx';
 import { offersOriginal } from '../providers/soundcloud.ts';
 import { usePrefs } from '../state/prefs.tsx';
 
-import { arrange, nextIndexFor, overlapSeconds, type RepeatMode } from './queue.ts';
+import { arrange, nextIndexFor, overlapSeconds, retryDelay, type RepeatMode } from './queue.ts';
 import { createSystemMedia, listenForTracks, type TrackCommand } from './systemMedia.ts';
 import { useWave, type WaveAction } from './useWave.ts';
 type Slot = 0 | 1;
+type PlaybackOverride = { track: Track; quality: StreamQuality } & (
+  { kind: 'retry' } | { kind: 'version'; url: string }
+);
 
 const SEEK_BACK_SEC = 3;
 // Служба воспроизведения из app.json добавляется при нативной сборке. В Expo Go на Android её нет.
@@ -45,6 +48,7 @@ type PlayerContextValue = {
   cycleRepeat: () => void;
   toggleShuffle: () => void;
   retry: () => void;
+  switchVersion: () => Promise<string | undefined>;
   wave: ReturnType<typeof useWave>;
 };
 
@@ -80,6 +84,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const prefsRef = useRef(prefs);
   const recordRef = useRef(record);
   const loadTokenRef = useRef(0);
+  const fallbackQuality = useRef<StreamQuality | null>(null);
   const fadeTimerRef = useRef<ReturnType<typeof setInterval> | null>(null);
   const crossfadeTriedRef = useRef(false);
   const finishHandledRef = useRef(false);
@@ -129,8 +134,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [clearFade, media]);
 
   const playAt = useCallback(
-    async (target: number) => {
-      const track = queueRef.current[target];
+    async (target: number, override?: PlaybackOverride) => {
+      const track = override?.track ?? queueRef.current[target];
       if (!track || track.blocked) return;
 
       const token = ++loadTokenRef.current;
@@ -150,13 +155,16 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         player.pause();
         other.pause();
         // Ссылка на поток короткоживущая — резолвим в момент старта (AGENTS.md).
-        const { found, url } = await resolvePlayback(track, prefsRef.current.quality);
+        const quality = override?.quality ?? prefsRef.current.quality;
+        const { found, url } = override?.kind === 'version'
+          ? { found: track, url: override.url } : await resolvePlayback(track, quality);
         if (token !== loadTokenRef.current) return;
+        fallbackQuality.current = override?.kind === 'retry' ? null : quality === 'high' ? 'economy' : 'high';
         player.replace({ uri: url });
         player.volume = 1;
         player.play();
         setSource(found);
-        recordRef.current(found);
+        if (override?.kind !== 'retry' || track.id !== found.id) recordRef.current(found);
       } catch (reason) {
         if (token !== loadTokenRef.current) return;
         setError(reason instanceof ProviderError && reason.kind === 'unavailable'
@@ -240,7 +248,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const incoming = slots[toSlot];
 
     try {
-      const { found, url } = await resolvePlayback(track, prefsRef.current.quality);
+      const quality = prefsRef.current.quality;
+      const { found, url } = await resolvePlayback(track, quality);
       if (token !== loadTokenRef.current || !outgoing.playing) return;
       if (list !== queueRef.current || repeatRef.current === 'one') return;
       const seconds = overlapSeconds(outgoing.duration, outgoing.currentTime, prefsRef.current.crossfadeSec);
@@ -250,6 +259,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       incoming.play();
 
       activeRef.current = toSlot;
+      fallbackQuality.current = quality === 'high' ? 'economy' : 'high';
       setSeekTarget(undefined);
       setActiveSlot(toSlot);
       indexRef.current = target;
@@ -331,9 +341,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [activeStatus, prefs.crossfadeSec, repeat, startCrossfade, starting, error]);
 
   const current = index >= 0 ? (queue[index] ?? null) : null;
+  const delay = retryDelay(activeStatus);
+  useEffect(() => {
+    if (starting || error || delay === undefined || source?.provider !== 'soundcloud' || source.localUri) return;
+    const token = loadTokenRef.current;
+    const timer = setTimeout(() => {
+      if (token !== loadTokenRef.current) return;
+      const player = slots[activeSlot];
+      if (retryDelay(player.currentStatus) === undefined) return;
+      const quality = fallbackQuality.current;
+      if (quality) void playAt(indexRef.current, { kind: 'retry', track: source, quality });
+      else {
+        player.pause();
+        setError('Не удалось запустить поток SoundCloud');
+      }
+    }, delay);
+    return () => clearTimeout(timer);
+  }, [delay, error, source, starting, activeSlot, slots, playAt]);
   const failure = error ?? (!starting && activeStatus.error ? 'Не удалось воспроизвести' : null);
   const durationSec = !starting && !failure && activeStatus.duration > 0
-    ? activeStatus.duration : (current?.durationMs ?? 0) / 1000;
+    ? activeStatus.duration : (source?.durationMs ?? current?.durationMs ?? 0) / 1000;
   const loading =
     !failure && (starting || (current !== null && (!activeStatus.isLoaded || activeStatus.isBuffering)));
 
@@ -405,8 +432,9 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!media || !current || !source || failure || starting) return;
-    media.show(slots[activeSlot], source, android ? { liked, canDownload } : undefined);
-  }, [activeSlot, slots, current, source, failure, starting, media, liked, canDownload]);
+    const durationMs = durationSec > 0 ? Math.round(durationSec * 1000) : undefined;
+    media.show(slots[activeSlot], source, android ? { liked, canDownload, durationMs } : undefined);
+  }, [activeSlot, slots, current, source, failure, starting, media, liked, canDownload, durationSec]);
 
   const onTrackCommand = useEffectEvent((command: TrackCommand) => {
     if (command === 'next') next();
@@ -436,6 +464,20 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (indexRef.current >= 0) void playAt(indexRef.current);
   }, [playAt]);
 
+  const switchVersion = useCallback(async () => {
+    if (!source) return;
+    const token = loadTokenRef.current;
+    const quality = prefsRef.current.quality;
+    try {
+      const result = await otherVersion(source, quality);
+      if (token !== loadTokenRef.current || activeSlot !== activeRef.current) return;
+      if (!result) return 'Другой похожей записи в SoundCloud нет.';
+      await playAt(indexRef.current, { kind: 'version', track: result.found, quality, url: result.url });
+    } catch {
+      if (token === loadTokenRef.current) return 'Не удалось загрузить другую версию.';
+    }
+  }, [source, playAt, activeSlot]);
+
   const value = useMemo(
     () => ({
       queue,
@@ -461,6 +503,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       cycleRepeat,
       toggleShuffle,
       retry,
+      switchVersion,
       wave,
     }),
     [
@@ -489,6 +532,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       cycleRepeat,
       toggleShuffle,
       retry,
+      switchVersion,
       wave,
     ],
   );

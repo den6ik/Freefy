@@ -38,7 +38,7 @@ media.show(b, track);
 media.clear();
 media.clear();
 const meta = { title: 'A', artist: 'Artist', artworkUrl: track.artwork };
-const buttons = { showNextTrack: true, showPreviousTrack: true };
+const buttons = { showNextTrack: true, showPreviousTrack: true, isLiveStream: false };
 assert.deepEqual(calls, [
   ['A', 'start', true, meta, buttons],
   'next',
@@ -52,4 +52,6 @@ assert.deepEqual(calls, [
 ]);
 media.show(a, track, { liked: true, canDownload: false });
 assert.deepEqual(calls.at(-1), ['A', 'start', true, { ...meta, liked: true, canDownload: false }, buttons]);
+media.show(a, track, { liked: true, canDownload: false, durationMs: 180000 });
+assert.deepEqual(calls.at(-1), ['A', 'update', { ...meta, liked: true, canDownload: false, durationMs: 180000 }]);
 console.log('Медиасессия Android, команды, обновление обложки и смена плеера проверены');

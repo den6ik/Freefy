@@ -1,11 +1,17 @@
 import assert from 'node:assert/strict';
-import { arrange, nextIndexFor, overlapSeconds } from '../src/player/queue.ts';
+import { arrange, nextIndexFor, overlapSeconds, retryDelay } from '../src/player/queue.ts';
 import type { Track } from '../src/providers/types.ts';
 
 const tracks: Track[] = ['a', 'b', 'c', 'd'].map(id => ({
   provider: 'local', id, title: id, artist: id, url: id, blocked: id === 'b',
 }));
 const original = arrange(tracks, tracks[2], false);
+const stalled = { isBuffering: true, playing: true, currentTime: 0 };
+assert.equal(retryDelay(stalled), 15000);
+assert.equal(retryDelay({ ...stalled, error: 'decoder' }), 0);
+assert.equal(retryDelay({ ...stalled, playing: false }), undefined);
+assert.equal(retryDelay({ ...stalled, currentTime: 18 }), undefined);
+assert.equal(retryDelay({ ...stalled, isBuffering: false }), undefined);
 const external: Track = { ...tracks[0], provider: 'yandex' };
 assert.deepEqual(arrange([external, ...tracks], external, false).queue, [external, ...original.queue]);
 assert.deepEqual(original.queue.map(track => track.id), ['a', 'c', 'd']);

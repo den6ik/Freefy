@@ -24,7 +24,7 @@ export function createSystemMedia(android: boolean) {
     active = undefined;
   }
 
-  function show(player: AudioPlayer, track: Track, actions?: { liked: boolean; canDownload: boolean }) {
+  function show(player: AudioPlayer, track: Track, actions?: { liked: boolean; canDownload: boolean; durationMs?: number }) {
     const metadata = { title: track.title, artist: track.artist, artworkUrl: track.artwork, ...actions };
     try {
       // Сохраняем токен MediaSession при смене потока, чтобы оболочка не убирала островок.
@@ -33,7 +33,7 @@ export function createSystemMedia(android: boolean) {
         return;
       }
       clear();
-      const options = android ? { showNextTrack: true, showPreviousTrack: true } : undefined;
+      const options = android ? { showNextTrack: true, showPreviousTrack: true, isLiveStream: false } : undefined;
       player.setActiveForLockScreen(true, metadata, options);
       active = player;
     } catch {

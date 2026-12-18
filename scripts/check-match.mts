@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import { bestMatch, findSoundCloudTrack, playbackTrack } from '../src/providers/match.ts';
 import { soundcloud } from '../src/providers/soundcloud.ts';
-import { resolvePlayback } from '../src/providers/index.ts';
+import { otherVersion, resolvePlayback } from '../src/providers/index.ts';
 import { ProviderError, type Track } from '../src/providers/types.ts';
 
 const original: Track = { provider: 'yandex', id: '1:2', title: 'Всё', artist: 'Иван', durationMs: 180000, url: 'https://music.yandex.ru/track/1' };
@@ -60,4 +60,8 @@ assert.equal(resolved.found.url, backup.url);
 assert.equal(resolved.found.yandexUrl, original.url);
 assert.equal(resolved.url, 'https://example.org/backup.m3u8');
 await assert.rejects(resolvePlayback(song, 'high'), { kind: 'unavailable' });
+assert.equal((await otherVersion(song, 'high'))?.found.id, backup.id);
+assert.equal(await otherVersion({ ...song, localUri: 'file:///song.mp3' }, 'high'), undefined);
+soundcloud.search = async () => [song];
+assert.equal(await otherVersion(song, 'high'), undefined);
 console.log('Проверено сопоставление треков Яндекса с SoundCloud');

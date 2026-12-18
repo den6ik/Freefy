@@ -14,15 +14,29 @@ index 21da4d4..0450d87 100644
 +
    override val isLive: Boolean
      get() = ref.isCurrentMediaItemLive
+@@ -168,4 +175,4 @@ class AudioPlayer(
+     val playingStatus = if (isBuffering) {
+-      intendedPlayingState
++      ref.playWhenReady
+     } else {
+       ref.isPlaying
+@@ -197,5 +204,5 @@ class AudioPlayer(
+       "isLive" to isLive,
+       "currentOffsetFromLive" to currentOffsetFromLive,
+-      "error" to null
++      "error" to ref.playerError?.errorCodeName
+     )
+   }
 diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
 index b6b3b73..8802672 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/AudioRecords.kt
-@@ -58,5 +58,7 @@ class Metadata(
+@@ -58,5 +58,8 @@ class Metadata(
    @Field val artist: String?,
    @Field val albumTitle: String?,
 -  @Field val artworkUrl: URL?
 +  @Field val artworkUrl: URL?,
++  @Field val durationMs: Double? = null,
 +  @Field val liked: Boolean = false,
 +  @Field val canDownload: Boolean = false
  ) : Record
@@ -94,7 +108,7 @@ index b5a4994..1ebdbc3 100644
 +    }
      session.setCustomLayout(mediaButtons)
      session.setMediaButtonPreferences(mediaButtons)
-@@ -420,6 +445,19 @@ class AudioControlsService : MediaSessionService() {
+@@ -420,9 +445,24 @@ class AudioControlsService : MediaSessionService() {
        }
 
 +      override fun seekToNext() = playable.nextTrack()
@@ -114,6 +128,11 @@ index b5a4994..1ebdbc3 100644
 +        }
          if (isLive) {
            commands.remove(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
++        } else if (playable.player.isCurrentMediaItemSeekable) {
++          commands.add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+         }
+         return commands.build()
+       }
 @@ -460,4 +498,5 @@ class AudioControlsService : MediaSessionService() {
          val session = MediaSession.Builder(context, sessionPlayer)
            .setId("ExpoAudioLockScreenSession_${playable.player.hashCode()}")
@@ -187,9 +206,20 @@ diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/se
 index fbf9d76..05c54a6 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
-@@ -43,4 +43,6 @@ internal class MetadataInjectingPlayer(
+@@ -39,8 +39,17 @@ internal class MetadataInjectingPlayer(
++  // До загрузки HLS Android уже запрашивает длительность для системного ползунка.
++  override fun getDuration(): Long {
++    val actual = super.getDuration()
++    return if (actual > 0) actual else injectedMetadata?.durationMs?.toLong() ?: actual
++  }
++
+   override fun getMediaMetadata(): MediaMetadata {
+     val metadata = injectedMetadata
+     return super.getMediaMetadata()
+       .buildUpon()
        .setTitle(metadata?.title)
        .setArtist(metadata?.artist)
++      .setDurationMs(duration.takeIf { it > 0 })
 +      .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
 +      .setIsPlayable(true)
        .setAlbumTitle(metadata?.albumTitle)
