@@ -5,6 +5,7 @@ import type { ReactNode } from 'react';
 import type { Track } from '../providers/types.ts';
 import { usePrefs } from './prefs.tsx';
 import { useRemoteLikes } from './useRemoteLikes.ts';
+import { mergeLikes } from './likes.ts';
 import { useYandexLinks } from './useYandexLinks.ts';
 import { saveAudio } from './download.ts';
 
@@ -111,14 +112,8 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
     persist({ likes: rest.length === current.length ? [track, ...current] : rest });
   }, [latest, persist]);
   const likes = useMemo(() => {
-    const seen = new Set<string>();
     const remote = publicLikes.connected ? publicLikes.tracks : [];
-    return [...library.likes, ...remote, ...linkedMusic.likes].filter(track => {
-      const id = track.provider + ':' + (track.provider === 'yandex' ? track.id.split(':')[0] : track.id);
-      if (seen.has(id)) return false;
-      seen.add(id);
-      return true;
-    });
+    return mergeLikes(library.likes, remote, linkedMusic.likes);
   }, [library.likes, publicLikes.connected, publicLikes.tracks, linkedMusic.likes]);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [filesMessage, setFilesMessage] = useState<string | null>(null);
