@@ -3,6 +3,7 @@ import { AppState } from 'react-native';
 import { loadYandexList, parseYandexLink, type YandexList } from '../providers/yandexPublic.ts';
 import { ProviderError } from '../providers/types.ts';
 import { usePrefs } from './prefs.tsx';
+import { matchYandexList } from './yandexImport.ts';
 
 export type LinkedList = {
   url: string;
@@ -14,6 +15,7 @@ export type LinkedList = {
 
 function useDownloads() {
   const running = useRef(new Map<string, AbortController>());
+  const matched = useRef(new Map<string, YandexList>());
   const [results, setResults] = useState<Partial<Record<string, LinkedList>>>({});
 
   const refresh = useCallback(async (url: string) => {
@@ -24,11 +26,18 @@ function useDownloads() {
     try {
       const { likes } = parseYandexLink(url);
       setResults(old => ({ ...old, [url]: { url, likes, ...old[url], error: undefined, loading: true } }));
-      const list = await loadYandexList(url, signal);
-      if (!signal.aborted) setResults(old => ({ ...old, [url]: { url, list, likes: list.likes, loading: false } }));
+      const original = await loadYandexList(url, signal);
+      function publish(list: YandexList, loading = true) {
+        if (signal.aborted) return;
+        matched.current.set(url, list);
+        setResults(old => ({ ...old, [url]: { url, list, likes: list.likes, loading } }));
+      }
+      const list = await matchYandexList(original, signal, matched.current.get(url)?.tracks ?? [], publish);
+      publish(list, false);
     } catch (reason) {
       const error = reason instanceof ProviderError ? reason.message : 'Не удалось обновить плейлист.';
       const inaccessible = reason instanceof ProviderError && reason.kind === 'unavailable';
+      if (!signal.aborted && inaccessible) matched.current.delete(url);
       if (!signal.aborted) setResults(old => ({
         ...old, [url]: { url, likes: old[url]?.likes ?? false,
           list: inaccessible ? undefined : old[url]?.list, error, loading: false },
@@ -39,6 +48,7 @@ function useDownloads() {
   }, []);
 
   function forget(url: string) {
+    matched.current.delete(url);
     running.current.get(url)?.abort();
     running.current.delete(url);
     setResults(old => {

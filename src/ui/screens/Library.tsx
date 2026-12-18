@@ -60,6 +60,7 @@ function Likes({ settings }: { settings: () => void }) {
   const linked = linkedMusic.lists.filter(item => item.likes);
   const connected = publicLikes.connected || linked.length > 0;
   const syncing = publicLikes.loading || linked.some(item => item.loading);
+  const skipped = linked.reduce((sum, item) => sum + (item.list?.skipped ?? 0), 0);
   const error = [
     publicLikes.error && 'SoundCloud · ' + publicLikes.error,
     ...linked.map(item => item.error && 'Яндекс Музыка · ' + item.error),
@@ -68,14 +69,15 @@ function Likes({ settings }: { settings: () => void }) {
     if (publicLikes.connected) publicLikes.refresh();
     for (const item of linked) void linkedMusic.refresh(item.url);
   }
-  const empty = connected ? <EmptyState icon="heart-outline" title="Лайков пока нет"
-    text="Отметьте трек в музыкальном сервисе и обновите список."
+  const empty = connected ? <EmptyState icon="heart-outline" title={skipped ? 'Нет доступных записей' : 'Лайков пока нет'}
+    text={skipped ? 'Попробуйте обновить список позже.' : 'Отметьте трек в музыкальном сервисе и обновите список.'}
     actionLabel="Настройки" onAction={settings} /> : <EmptyState icon="heart-outline"
     title="Лайки не подключены" text="Добавьте профиль SoundCloud или ссылку на «Мне нравится» из Яндекс Музыки."
     actionLabel="Подключить лайки" onAction={settings} />;
   return <TrackList tracks={likes} header={<View style={styles.inset}>
     {connected ? <LikesStatus title="Лайки" count={likes.length} loading={syncing} error={error} refresh={refresh} />
       : !!likes.length && <Text style={type.caption}>Лайки · {likes.length}</Text>}
+    {skipped > 0 && <Text style={type.caption}>Пропущено при импорте · {skipped}</Text>}
   </View>} empty={syncing || error ? undefined : empty} />;
 }
 

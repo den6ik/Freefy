@@ -1,5 +1,8 @@
 import assert from 'node:assert/strict';
 import { loadYandexList, parseYandexLink } from '../src/providers/yandexPublic.ts';
+import { soundcloud } from '../src/providers/soundcloud.ts';
+import { ProviderError } from '../src/providers/types.ts';
+import { matchYandexList } from '../src/state/yandexImport.ts';
 
 const original = globalThis.fetch;
 const base = 'https://music.yandex.ru';
@@ -43,6 +46,32 @@ try {
   assert.equal(result.tracks[0].url, base + '/album/8/track/1');
   assert.equal(result.tracks[1].blocked, true);
   assert.equal(result.skipped, 1);
+  const searches: string[] = [];
+  soundcloud.search = async query => {
+    searches.push(query);
+    if (query.endsWith('3')) return [];
+    const id = query.slice(-1);
+    return [{ provider: 'soundcloud', artist: 'Исполнитель', title: 'Трек ' + id + (id === '2' ? ' Remix' : ''),
+      id, url: 'https://soundcloud.com/test/' + id }];
+  };
+  const signal = new AbortController().signal;
+  const updates: number[] = [];
+  const matched = await matchYandexList(result, signal, [], page => updates.push(page.tracks.length));
+  assert.deepEqual(updates, [2]);
+  assert.deepEqual(matched.tracks.map(t => t.title), ['Трек 1', 'Трек 2 Remix']);
+  assert.ok(matched.tracks.every(t => t.provider === 'soundcloud' && !t.blocked));
+  assert.equal(matched.tracks[1].yandexUrl, result.tracks[1].url);
+  assert.equal(matched.skipped, 2);
+  searches.length = 0;
+  assert.deepEqual(await matchYandexList(result, signal, matched.tracks, assert.fail), matched);
+  assert.deepEqual(searches, ['Исполнитель Трек 3', 'Трек 3']);
+  searches.length = 0;
+  await matchYandexList(result, AbortSignal.abort(), [], assert.fail);
+  assert.deepEqual(searches, []);
+  soundcloud.search = async () => { throw new ProviderError('404', 'unavailable'); };
+  assert.deepEqual(await matchYandexList(result, signal, matched.tracks, assert.fail), matched);
+  soundcloud.search = async () => { throw new ProviderError('offline', 'network'); };
+  await assert.rejects(matchYandexList(result, signal, [], assert.fail), { kind: 'network' });
   assert.deepEqual(calls.map(url => url.searchParams.get('page')), ['0', '1']);
 
   replies.push(Response.json({ result: { ...list, tracks: [], pager: { page: 0, total: 0, perPage: 0 } } }));

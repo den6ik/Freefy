@@ -57,8 +57,8 @@ async function mix(sources: Promise<Track[]>[]) {
 }
 
 function seedsFor(likes: Track[], favorites: Track[], history: Track[]) {
-  const sc = likes.filter(t => t.provider === 'soundcloud');
-  const ym = likes.filter(t => t.provider === 'yandex' && t.artist.trim() && t.artist !== 'Яндекс Музыка');
+  const sc = likes.filter(t => t.provider === 'soundcloud' && !t.yandexUrl);
+  const ym = likes.filter(t => t.yandexUrl || (t.provider === 'yandex' && t.artist.trim() && t.artist !== 'Яндекс Музыка'));
   // Отбираем отдельно, иначе длинный список SoundCloud вытеснит все лайки Яндекса.
   const seeds = [choose(sc), choose(ym), choose(favorites)].filter(Boolean);
   if (!sc.length && !ym.length) {

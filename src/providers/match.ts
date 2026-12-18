@@ -3,41 +3,74 @@ import { ProviderError, type Track } from './types.ts';
 
 function clean(value: string) {
   return value.normalize('NFKC').toLowerCase().replace(/ё/g, 'е')
-    .replace(/\b(official audio|official video|official music video|lyrics|original mix)\b/g, '')
+    .replace(/\b(official audio|official video|official music video|lyrics|original mix|original version)\b/g, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
 
-export function bestMatch(track: Track, candidates: Track[]) {
-  const artist = clean(track.artist);
+// Пары букв сохраняют сходство при опечатках и лишних пробелах.
+function pairs(value: string) {
+  const text = value.replace(/ /g, '');
+  const result = new Set<string>();
+  for (let i = 1; i < text.length; i++) result.add(text.slice(i - 1, i + 1));
+  return result;
+}
+
+function similarity(title: string, expected: Set<string>, name: string) {
+  if (name === title) return 1;
+  const actual = pairs(name);
+  let shared = 0;
+  for (const pair of expected) if (actual.has(pair)) shared++;
+  const ratio = shared ? 2 * shared / (expected.size + actual.size) : 0;
+  // У коротких названий даже пометка (Remix) резко уменьшает долю общих пар.
+  return (' ' + name + ' ').includes(' ' + title + ' ') ? Math.max(0.75, ratio) : ratio;
+}
+
+function rankMatches(track: Track, candidates: Track[]) {
+  const artist = track.artist === 'Яндекс Музыка' ? '' : clean(track.artist);
   const lead = clean(track.artist.split(', ')[0]);
   const title = clean(track.title);
-  if (!title || !artist || track.artist === 'Яндекс Музыка') return;
-  let best: Track | undefined;
-  let score = -1;
+  const expected = pairs(title);
+  let best: { track: Track; exact: boolean; score: number } | undefined;
+  if (!title) return;
   for (const candidate of candidates) {
     if (candidate.blocked || candidate.provider !== 'soundcloud') continue;
     const name = clean(candidate.title);
     const uploader = clean(candidate.artist);
-    const exactArtist = uploader === artist || uploader === lead;
-    // У загрузчиков название часто уже содержит исполнителя. Не удаляем пометки remix/live.
-    const full = name === artist + ' ' + title || name === lead + ' ' + title;
-    if (!full && !(name === title && exactArtist)) continue;
+    const exactArtist = !!artist && (uploader === artist || uploader === lead);
+    // У перезаливов исполнитель может стоять с любой стороны названия.
+    const credit = artist && name !== title && [artist, lead].find(a => a && (name.startsWith(a + ' ') || name.endsWith(' ' + a)));
+    const song = !credit ? name : name.startsWith(credit + ' ') ? name.slice(credit.length + 1) : name.slice(0, -credit.length - 1);
+    const likeness = similarity(title, expected, song);
+    if (!likeness) continue;
     const delta = track.durationMs && candidate.durationMs
       ? Math.abs(track.durationMs - candidate.durationMs) : undefined;
-    if (delta !== undefined && delta > 8000) continue;
-    const rank = (exactArtist ? 2 : 0) + (delta === undefined ? 0 : 1 - delta / 10000);
-    if (rank > score) {
-      score = rank;
-      best = candidate;
-    }
+    const exact = !!(exactArtist || credit) && song === title && (delta === undefined || delta <= 8000);
+    const duration = delta === undefined ? 0 : 1 / (1 + delta / 8000);
+    const preview = (track.durationMs ?? 0) > 60000 && (candidate.durationMs ?? Infinity) <= 31000;
+    const score = (exact ? 2 : 0) + likeness + (exactArtist ? 0.1 : credit ? 0.08 : 0)
+      + duration * 0.05 - (preview ? 0.5 : 0);
+    if (!best || score > best.score) best = { track: candidate, exact, score };
   }
   return best;
 }
 
+export function bestMatch(track: Track, candidates: Track[]) {
+  return rankMatches(track, candidates)?.track;
+}
+
+export async function findSoundCloudTrack(track: Track): Promise<Track | undefined> {
+  if (!clean(track.title)) return;
+  const artist = track.artist === 'Яндекс Музыка' ? '' : track.artist.trim();
+  const query = artist ? artist + ' ' + track.title : track.title;
+  const first = rankMatches(track, await soundcloud.search(query, 30));
+  if (!artist || first?.exact) return first?.track;
+  const second = rankMatches(track, await soundcloud.search(track.title, 30));
+  return second && (!first || second.score > first.score) ? second.track : first?.track;
+}
+
 export async function playbackTrack(track: Track): Promise<Track> {
   if (track.provider !== 'yandex') return track;
-  const candidates = await soundcloud.search(track.artist + ' ' + track.title, 30);
-  const found = bestMatch(track, candidates);
+  const found = await findSoundCloudTrack(track);
   if (!found) throw new ProviderError('Не найдено в SoundCloud', 'unavailable');
   return found;
 }

@@ -35,7 +35,7 @@ export function LinkForm() {
       value={draft} onChangeText={value => { setDraft(value); setError(''); }} onSubmitEditing={submit} />
     {!!error && <Text style={styles.error} accessibilityLiveRegion="polite">{error}</Text>}
     <PrimaryButton label="Добавить по ссылке" disabled={!draft.trim()} onPress={submit} />
-    <Text style={type.caption}>«Мне нравится» появится в лайках, остальные списки — в плейлистах. Для воспроизведения Freefy ищет запись в SoundCloud.</Text>
+    <Text style={type.caption}>«Мне нравится» появится в лайках, остальные списки — в плейлистах. Если точной записи в SoundCloud нет, Freefy подберёт ближайшую по названию.</Text>
   </View>;
 }
 
@@ -77,7 +77,7 @@ export function Playlists() {
     return <TrackList tracks={item.list.tracks} header={<View>
       <View style={styles.inset}>
         <SecondaryButton label="К плейлистам" onPress={() => setSelected('')} />
-        <Text style={type.caption}>Нажмите на трек для поиска в SoundCloud. Стрелка открывает оригинал в Яндекс Музыке.</Text>
+        <Text style={type.caption}>Здесь показаны найденные версии из SoundCloud. Стрелка открывает оригинал в Яндекс Музыке.</Text>
       </View>
       <LinkRow item={item} />
     </View>} />;

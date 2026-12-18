@@ -13,6 +13,8 @@ export type Track = {
   durationMs?: number;
   /** Публичная ссылка — обязательна для атрибуции. */
   url: string;
+  /** Для импортированной записи SoundCloud сохраняем ссылку на исходный трек Яндекса. */
+  yandexUrl?: string;
   /** Локальный файл пользователя: играется напрямую, без сети. */
   localUri?: string;
   downloadable?: boolean;
