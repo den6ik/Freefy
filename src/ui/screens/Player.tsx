@@ -8,7 +8,7 @@ import Animated, {
 } from 'react-native-reanimated';
 import { usePlayer, useSelection } from '../../player/PlayerProvider.tsx';
 import { useLibrary } from '../../state/library.tsx';
-import { originalUrl } from '../../state/offline.ts';
+import { offersOriginal } from '../../providers/soundcloud.ts';
 import type { Track } from '../../providers/types.ts';
 import { Cover, IconButton, SourceButton, feedback, styles } from '../components/Controls.tsx';
 import { ScalePress } from '../components/ScalePress.tsx';
@@ -133,13 +133,13 @@ const ActionButtons = memo(function ActionButtons({ mini, liked, saved, track, s
   mini: boolean; liked: boolean; saved: boolean; track: Track | null; saveTrack: () => void; toggleLike: () => void;
 }) {
   const { downloading, filesError } = useLibrary();
-  const available = !!track && !!originalUrl(track);
+  const available = !!track && offersOriginal(track);
   const buttons = <>
     <IconButton icon={liked ? 'heart' : 'heart-outline'} active={liked} showLabel={!mini}
       disabled={!track} label={liked ? 'Убрать лайк' : 'Нравится'} onPress={() => { feedback(); toggleLike(); }} />
     <IconButton icon={saved ? 'check-circle' : downloading ? 'progress-download' : 'download'}
       active={saved} disabled={!track || saved || downloading} showLabel={!mini}
-      label={saved ? 'Офлайн' : downloading ? 'Загрузка' : 'Скачать'}
+      label={saved ? 'Офлайн' : downloading ? 'Загрузка' : available ? 'Скачать' : 'Недоступно'}
       onPress={() => available ? saveTrack() : Alert.alert('Скачивание недоступно',
         'У этой записи нет доступного оригинала. Прямую ссылку на аудиофайл можно добавить в разделе «Файлы».')} />
   </>;
@@ -267,7 +267,8 @@ function usePanel(open: boolean, frame: Frame, close: () => void) {
 
 export function PlayerPanel(props: PanelProps) {
   const { view, show, bottom } = props;
-  const { current } = useSelection();
+  const { current: selected, source } = useSelection();
+  const current = source ?? selected;
   const full = view !== 'mini';
   const close = () => show('mini');
   const open = () => show('full');

@@ -77,7 +77,7 @@ export function Playlists() {
     return <TrackList tracks={item.list.tracks} header={<View>
       <View style={styles.inset}>
         <SecondaryButton label="К плейлистам" onPress={() => setSelected('')} />
-        <Text style={type.caption}>Здесь показаны найденные версии из SoundCloud. Стрелка открывает оригинал в Яндекс Музыке.</Text>
+        <Text style={type.caption}>Стрелка открывает найденную запись в SoundCloud.</Text>
       </View>
       <LinkRow item={item} />
     </View>} />;

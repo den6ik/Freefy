@@ -47,8 +47,9 @@ function rankMatches(track: Track, candidates: Track[]) {
     const exact = !!(exactArtist || credit) && song === title && (delta === undefined || delta <= 8000);
     const duration = delta === undefined ? 0 : 1 / (1 + delta / 8000);
     const preview = (track.durationMs ?? 0) > 60000 && (candidate.durationMs ?? Infinity) <= 31000;
+    if (preview || likeness < 0.4) continue;
     const score = (exact ? 2 : 0) + likeness + (exactArtist ? 0.1 : credit ? 0.08 : 0)
-      + duration * 0.05 - (preview ? 0.5 : 0);
+      + duration * 0.05;
     if (!best || score > best.score) best = { track: candidate, exact, score };
   }
   return best;
@@ -58,13 +59,15 @@ export function bestMatch(track: Track, candidates: Track[]) {
   return rankMatches(track, candidates)?.track;
 }
 
-export async function findSoundCloudTrack(track: Track): Promise<Track | undefined> {
+export async function findSoundCloudTrack(track: Track, excludeId?: string): Promise<Track | undefined> {
   if (!clean(track.title)) return;
   const artist = track.artist === 'Яндекс Музыка' ? '' : track.artist.trim();
   const query = artist ? artist + ' ' + track.title : track.title;
-  const first = rankMatches(track, await soundcloud.search(query, 30));
+  const search = async (value: string) => rankMatches(track,
+    (await soundcloud.search(value, 30)).filter(item => item.id !== excludeId));
+  const first = await search(query);
   if (!artist || first?.exact) return first?.track;
-  const second = rankMatches(track, await soundcloud.search(track.title, 30));
+  const second = await search(track.title);
   return second && (!first || second.score > first.score) ? second.track : first?.track;
 }
 

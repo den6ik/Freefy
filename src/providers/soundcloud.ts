@@ -51,6 +51,8 @@ type ScTrack = {
   title: string;
   permalink_url: string;
   duration?: number;
+  full_duration?: number;
+  streamable?: boolean;
   artwork_url?: string | null;
   downloadable?: boolean;
   has_downloads_left?: boolean;
@@ -61,6 +63,7 @@ type ScTrack = {
 };
 
 type ScTranscoding = {
+  snipped?: boolean;
   url: string;
   preset?: string;
   format: { protocol: string };
@@ -94,7 +97,30 @@ function asScTrack(value: unknown): ScTrack | null {
 }
 
 function isBlocked(track: ScTrack): boolean {
-  return track.policy === 'BLOCK' || track.access === 'blocked';
+  const formats = track.media?.transcodings;
+  return track.policy === 'BLOCK' || track.policy === 'SNIP' || track.access === 'blocked' ||
+    track.access === 'preview' || track.streamable === false ||
+    (track.duration != null && track.duration <= 31000 && (track.full_duration ?? 0) > 60000) ||
+    (Array.isArray(formats) && !formats.some(isFullStream));
+}
+
+function isFullStream(item: ScTranscoding) {
+  return !item.snipped && item.format?.protocol?.includes('hls') && !!item.url;
+}
+
+export function offersOriginal(track: Track) {
+  return track.provider === 'soundcloud' && !!track.downloadable && !track.blocked && /^\d+$/.test(track.id);
+}
+
+export async function originalUrl(track: Track) {
+  if (!offersOriginal(track)) throw new ProviderError('Скачивание недоступно', 'unavailable');
+  const cid = await getClientId();
+  const data = await getJson(`${API}/tracks/${track.id}/download?client_id=${cid}`);
+  const url = data.redirectUri;
+  if (typeof url !== 'string' || !/^https:\/\/[^/]+\//i.test(url)) {
+    throw new ProviderError('SoundCloud не вернул ссылку на оригинал', 'parse');
+  }
+  return url;
 }
 
 function toTrack(track: ScTrack): Track {
@@ -209,7 +235,7 @@ function streamCandidates(transcodings: ScTranscoding[], quality: StreamQuality)
     const index = presets.indexOf(item.preset ?? '');
     return index < 0 ? presets.length : index;
   };
-  return transcodings.filter(item => item.format.protocol.includes('hls'))
+  return transcodings.filter(isFullStream)
     .sort((a, b) => rank(a) - rank(b));
 }
 

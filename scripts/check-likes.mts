@@ -23,4 +23,5 @@ assert.deepEqual(mergeLikes([b], [a, b], [c, track('yandex', '1:11'), d]), [b, a
 assert.deepEqual(mergeLikes([], [], [c, d]), [c, d]);
 assert.deepEqual(mergeLikes([], [a, b], []), [a, b]);
 assert.deepEqual(mergeLikes([], [], []), []);
+assert.deepEqual(mergeLikes([], [{ ...a, blocked: true }], [c]), [c]);
 console.log('Проверены публичные ссылки SoundCloud и общий список лайков');

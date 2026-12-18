@@ -68,7 +68,7 @@ export function TrackRow({
         ) : null}
         {blocked && <MaterialCommunityIcons name="music-note-off" size={20} color={color.textSecondary} />}
       </ScalePress>
-      <SourceButton track={track.yandexUrl ? { ...track, url: track.yandexUrl } : track} />
+      <SourceButton track={track} />
     </View>
   );
 }

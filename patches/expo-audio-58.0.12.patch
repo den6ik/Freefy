@@ -37,7 +37,16 @@ index b5a4994..1ebdbc3 100644
 +        ACTION_LIKE, ACTION_DOWNLOAD -> freefyAction(intent?.action ?: return@launch)
          ACTION_SEEK_FORWARD -> seekForward()
          ACTION_SEEK_BACKWARD -> seekBackward()
-@@ -263,4 +264,10 @@ class AudioControlsService : MediaSessionService() {
+@@ -188,5 +189,8 @@ class AudioControlsService : MediaSessionService() {
+       .setContentIntent(buildContentIntent())
+       .setAutoCancel(false)
++      .setOnlyAlertOnce(true)
++      .setVisibility(NotificationCompat.VISIBILITY_PUBLIC)
++      .setOngoing(currentPlayable?.player?.isPlaying == true)
+       .setCategory(NotificationCompat.CATEGORY_TRANSPORT)
+
+     val style = MediaStyleNotificationHelper.MediaStyle(session)
+@@ -263,4 +266,10 @@ class AudioControlsService : MediaSessionService() {
        }
 
 +      val liked = currentMetadata?.liked == true
@@ -178,7 +187,14 @@ diff --git a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/se
 index fbf9d76..05c54a6 100644
 --- a/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
 +++ b/node_modules/expo-audio/android/src/main/java/expo/modules/audio/service/MetadataInjectingPlayer.kt
-@@ -83,4 +83,9 @@ internal class MetadataInjectingPlayer(
+@@ -43,4 +43,6 @@ internal class MetadataInjectingPlayer(
+       .setTitle(metadata?.title)
+       .setArtist(metadata?.artist)
++      .setMediaType(MediaMetadata.MEDIA_TYPE_MUSIC)
++      .setIsPlayable(true)
+       .setAlbumTitle(metadata?.albumTitle)
+       .setArtworkUri(metadata?.artworkUrl?.toString()?.toUri())
+@@ -83,4 +85,9 @@ internal class MetadataInjectingPlayer(
      private val listener: Player.Listener
    ) : Player.Listener by listener {
 +    // При смене потока ExoPlayer сообщает только о своих командах, без очереди Freefy.

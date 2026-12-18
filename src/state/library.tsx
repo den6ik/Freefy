@@ -2,7 +2,7 @@ import AsyncStorage from '@react-native-async-storage/async-storage';
 import * as DocumentPicker from 'expo-document-picker';
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import type { Track } from '../providers/types.ts';
+import { ProviderError, type Track } from '../providers/types.ts';
 import { usePrefs } from './prefs.tsx';
 import { useRemoteLikes } from './useRemoteLikes.ts';
 import { mergeLikes } from './likes.ts';
@@ -130,7 +130,11 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       const rest = latest.current.files.filter(t => t.provider !== saved.provider || t.id !== saved.id);
       persist({ files: [saved, ...rest] });
       setFilesMessage('Сохранено в «Файлы» · ' + saved.title);
-    } catch {
+    } catch (reason) {
+      if (reason instanceof ProviderError && reason.kind === 'auth') {
+        setFilesError('SoundCloud требует вход. Скачайте оригинал на сайте с компьютера и добавьте его через «Файлы».');
+        return;
+      }
       setFilesError(typeof source === 'string'
         ? 'Не удалось скачать. Проверьте прямую ссылку на аудиофайл и свободное место.'
         : 'SoundCloud не отдал оригинал. Проверьте доступ к скачиванию на странице трека.');

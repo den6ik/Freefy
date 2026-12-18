@@ -1,4 +1,5 @@
 import { local } from './local.ts';
+import { findSoundCloudTrack, playbackTrack } from './match.ts';
 import { soundcloud } from './soundcloud.ts';
 import { ProviderError, type StreamQuality } from './types.ts';
 import type { MusicProvider, ProviderId, Track } from './types.ts';
@@ -14,6 +15,21 @@ export function streamUrl(track: Track, quality: StreamQuality) {
   if (track.provider === 'yandex') throw new ProviderError('Откройте трек в Яндекс Музыке.', 'unavailable');
   if (track.localUri) return local.streamUrl(track, quality);
   return providers[track.provider].streamUrl(track, quality);
+}
+
+export async function resolvePlayback(track: Track, quality: StreamQuality) {
+  const found = await playbackTrack(track);
+  try {
+    return { found, url: await streamUrl(found, quality) };
+  } catch (reason) {
+    const yandexUrl = track.provider === 'yandex' ? track.url : track.yandexUrl;
+    if (!yandexUrl || track.localUri || !(reason instanceof ProviderError) || reason.kind !== 'unavailable') throw reason;
+    // Поиск иногда показывает запись, для которой API трека уже не отдаёт полный поток.
+    const alternative = await findSoundCloudTrack({ ...track, ...track.yandexQuery }, found.id);
+    if (!alternative) throw reason;
+    const replacement = { ...alternative, yandexUrl, yandexQuery: track.yandexQuery };
+    return { found: replacement, url: await streamUrl(replacement, quality) };
+  }
 }
 
 export type SearchResult = { provider: ProviderId; tracks: Track[]; error?: string };

@@ -1,10 +1,5 @@
 import type { Track } from '../providers/types.ts';
 
-export function originalUrl(track: Track) {
-  if (track.provider !== 'soundcloud' || !track.downloadable || track.blocked || !/^\d+$/.test(track.id)) return;
-  return 'https://api.soundcloud.com/tracks/' + track.id + '/download';
-}
-
 export function directAudio(value: string): Track {
   const url = new URL(value.trim());
   if (url.protocol !== 'https:' || url.username || url.password || !/\.(mp3|aac|m4a|wav|flac|ogg)$/i.test(url.pathname)) {

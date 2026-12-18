@@ -15,6 +15,7 @@ export type Track = {
   url: string;
   /** Для импортированной записи SoundCloud сохраняем ссылку на исходный трек Яндекса. */
   yandexUrl?: string;
+  yandexQuery?: Pick<Track, 'title' | 'artist' | 'durationMs'>;
   /** Локальный файл пользователя: играется напрямую, без сети. */
   localUri?: string;
   downloadable?: boolean;

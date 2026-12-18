@@ -4,12 +4,11 @@ import { Platform } from 'react-native';
 import type { AudioPlayer } from 'expo-audio';
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { streamUrl } from '../providers/index.ts';
-import { playbackTrack } from '../providers/match.ts';
+import { resolvePlayback } from '../providers/index.ts';
 import { ProviderError } from '../providers/types.ts';
 import type { Track } from '../providers/types.ts';
 import { useLibrary } from '../state/library.tsx';
-import { originalUrl } from '../state/offline.ts';
+import { offersOriginal } from '../providers/soundcloud.ts';
 import { usePrefs } from '../state/prefs.tsx';
 
 import { arrange, nextIndexFor, overlapSeconds, type RepeatMode } from './queue.ts';
@@ -51,7 +50,7 @@ type PlayerContextValue = {
 
 const PlayerContext = createContext<PlayerContextValue | null>(null);
 // Спискам нужен выбор трека, обновления позиции 4 раза в секунду нужны только плееру.
-type Selection = Pick<PlayerContextValue, 'current' | 'playList' | 'queue'>;
+type Selection = Pick<PlayerContextValue, 'current' | 'source' | 'playList' | 'queue'>;
 const SelectionContext = createContext<Selection | null>(null);
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
@@ -68,6 +67,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const [index, setIndex] = useState(-1);
   const [activeSlot, setActiveSlot] = useState<Slot>(0);
   const [starting, setStarting] = useState(false);
+  const [seekTarget, setSeekTarget] = useState<number>();
   const [source, setSource] = useState<Track | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
@@ -137,6 +137,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       clearFade();
       setError(null);
       setStarting(true);
+      setSeekTarget(undefined);
       setSource(null);
       indexRef.current = target;
       setIndex(target);
@@ -149,9 +150,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         player.pause();
         other.pause();
         // Ссылка на поток короткоживущая — резолвим в момент старта (AGENTS.md).
-        const found = await playbackTrack(track);
-        if (token !== loadTokenRef.current) return;
-        const url = await streamUrl(found, prefsRef.current.quality);
+        const { found, url } = await resolvePlayback(track, prefsRef.current.quality);
         if (token !== loadTokenRef.current) return;
         player.replace({ uri: url });
         player.volume = 1;
@@ -160,8 +159,8 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
         recordRef.current(found);
       } catch (reason) {
         if (token !== loadTokenRef.current) return;
-        setError(track.provider === 'yandex' && reason instanceof ProviderError && reason.kind === 'unavailable'
-          ? 'Не найдено в SoundCloud' : 'Не удалось воспроизвести');
+        setError(reason instanceof ProviderError && reason.kind === 'unavailable'
+          ? 'Нет доступной записи в SoundCloud' : 'Не удалось воспроизвести');
       } finally {
         if (token === loadTokenRef.current) setStarting(false);
       }
@@ -241,9 +240,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const incoming = slots[toSlot];
 
     try {
-      const found = await playbackTrack(track);
-      if (token !== loadTokenRef.current || !outgoing.playing) return;
-      const url = await streamUrl(found, prefsRef.current.quality);
+      const { found, url } = await resolvePlayback(track, prefsRef.current.quality);
       if (token !== loadTokenRef.current || !outgoing.playing) return;
       if (list !== queueRef.current || repeatRef.current === 'one') return;
       const seconds = overlapSeconds(outgoing.duration, outgoing.currentTime, prefsRef.current.crossfadeSec);
@@ -253,6 +250,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       incoming.play();
 
       activeRef.current = toSlot;
+      setSeekTarget(undefined);
       setActiveSlot(toSlot);
       indexRef.current = target;
       setIndex(target);
@@ -271,11 +269,14 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     cancelFade();
     const token = loadTokenRef.current;
     try {
-      await player.seekTo(Math.min(Math.max(0, seconds), player.duration || seconds));
+      const target = Math.min(Math.max(0, seconds), player.duration || seconds);
+      setSeekTarget(target);
+      await player.seekTo(target);
     } catch {
       if (token !== loadTokenRef.current) return;
       player.pause();
       setError('Не удалось перемотать трек');
+      setSeekTarget(undefined);
     }
   }, [cancelFade, slots]);
 
@@ -296,6 +297,17 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   }, [playAt, seek, slots, wave.advance]);
 
   const activeStatus = activeSlot === 0 ? statusA : statusB;
+  // После отпускания ползунка Android ещё может присылать позицию до перемотки.
+  useEffect(() => {
+    if (seekTarget === undefined) return;
+    const timeout = setTimeout(() => setSeekTarget(undefined), 3000);
+    return () => clearTimeout(timeout);
+  }, [seekTarget]);
+  useEffect(() => {
+    if (seekTarget !== undefined && Math.abs(activeStatus.currentTime - seekTarget) < 0.75) {
+      setSeekTarget(undefined);
+    }
+  }, [activeStatus.currentTime, seekTarget]);
 
   useEffect(() => {
     if (!activeStatus.didJustFinish) {
@@ -383,7 +395,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     const same = (t: Track) => t.provider === source?.provider && t.id === source.id;
     return { liked: ownLikes.some(same), saved: !!source?.localUri || files.some(same) };
   }, [source, ownLikes, files]);
-  const canDownload = !!source && !saved && !downloading && !!originalUrl(source);
+  const canDownload = !!source && !saved && !downloading && offersOriginal(source);
   const toggleLike = useCallback(() => {
     if (source) changeLike(source);
   }, [source, changeLike]);
@@ -393,7 +405,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
 
   useEffect(() => {
     if (!media || !current || !source || failure || starting) return;
-    media.show(slots[activeSlot], current, android ? { liked, canDownload } : undefined);
+    media.show(slots[activeSlot], source, android ? { liked, canDownload } : undefined);
   }, [activeSlot, slots, current, source, failure, starting, media, liked, canDownload]);
 
   const onTrackCommand = useEffectEvent((command: TrackCommand) => {
@@ -437,7 +449,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       playing: !starting && !failure && activeStatus.playing,
       loading,
       error: failure,
-      positionSec: starting || failure ? 0 : activeStatus.currentTime,
+      positionSec: starting || failure ? 0 : seekTarget ?? activeStatus.currentTime,
       durationSec,
       repeat,
       shuffle: prefs.mode === 'shuffle',
@@ -457,6 +469,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
       index,
       activeStatus.playing,
       activeStatus.currentTime,
+      seekTarget,
       liked,
       saved,
       toggleLike,
@@ -480,7 +493,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     ],
   );
 
-  const selection = useMemo(() => ({ current, playList, queue }), [current, playList, queue]);
+  const selection = useMemo(() => ({ current, source, playList, queue }), [current, source, playList, queue]);
   return (
     <SelectionContext.Provider value={selection}>
       <PlayerContext.Provider value={value}>{children}</PlayerContext.Provider>

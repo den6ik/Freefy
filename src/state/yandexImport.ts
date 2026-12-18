@@ -21,7 +21,8 @@ export async function matchYandexList(
         if (reason instanceof ProviderError && reason.kind === 'unavailable') return;
         throw reason;
       });
-      return found && { ...found, yandexUrl: original.url };
+      const { title, artist, durationMs } = original;
+      return found && { ...found, yandexUrl: original.url, yandexQuery: { title, artist, durationMs } };
     }));
     if (signal.aborted) break;
     for (const track of batch) {

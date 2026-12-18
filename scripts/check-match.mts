@@ -1,7 +1,8 @@
 import assert from 'node:assert/strict';
 import { bestMatch, findSoundCloudTrack, playbackTrack } from '../src/providers/match.ts';
 import { soundcloud } from '../src/providers/soundcloud.ts';
-import type { Track } from '../src/providers/types.ts';
+import { resolvePlayback } from '../src/providers/index.ts';
+import { ProviderError, type Track } from '../src/providers/types.ts';
 
 const original: Track = { provider: 'yandex', id: '1:2', title: 'Всё', artist: 'Иван', durationMs: 180000, url: 'https://music.yandex.ru/track/1' };
 const song: Track = { ...original, provider: 'soundcloud', id: '45', title: 'Все', url: 'https://soundcloud.com/ivan/song' };
@@ -12,6 +13,8 @@ const cover = { ...song, artist: 'Другой' };
 const reversed = { ...upload, title: 'Всё [Original Version] — Иван' };
 assert.equal(bestMatch(original, [cover, reversed]), reversed);
 assert.equal(bestMatch(original, [{ ...song, durationMs: 30000 }, cover]), cover);
+assert.equal(bestMatch(original, [{ ...song, durationMs: 30000 }]), undefined);
+assert.equal(bestMatch({ ...original, title: 'Белые розы' }, [{ ...song, title: 'Розовый слон' }]), undefined);
 const remix = { ...upload, title: 'ИВАН — Все (Remix)', durationMs: 210000 };
 const typo = { ...song, title: 'Вселена' };
 assert.equal(bestMatch(original, [cover, remix, song]), song);
@@ -45,4 +48,16 @@ soundcloud.search = async () => [];
 assert.equal(await findSoundCloudTrack(original), undefined);
 await assert.rejects(playbackTrack(original), /Не найдено в SoundCloud/);
 assert.equal(await playbackTrack(song), song);
+const backup = { ...remix, id: '46', url: 'https://soundcloud.com/label/remix' };
+soundcloud.search = async () => [song, backup];
+soundcloud.streamUrl = async track => {
+  if (track.id === song.id) throw new ProviderError('Нет потока', 'unavailable');
+  return 'https://example.org/backup.m3u8';
+};
+const resolved = await resolvePlayback({ ...song, yandexUrl: original.url }, 'high');
+assert.equal(resolved.found.id, backup.id);
+assert.equal(resolved.found.url, backup.url);
+assert.equal(resolved.found.yandexUrl, original.url);
+assert.equal(resolved.url, 'https://example.org/backup.m3u8');
+await assert.rejects(resolvePlayback(song, 'high'), { kind: 'unavailable' });
 console.log('Проверено сопоставление треков Яндекса с SoundCloud');

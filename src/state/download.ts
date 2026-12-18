@@ -1,14 +1,14 @@
 import type { Track } from '../providers/types.ts';
-import { audioFormat, directAudio, originalUrl } from './offline.ts';
+import { audioFormat, directAudio } from './offline.ts';
+import { originalUrl } from '../providers/soundcloud.ts';
 
 export async function saveAudio(source: string | Track, files: Track[]): Promise<Track> {
   const track = typeof source === 'string' ? directAudio(source) : source;
-  const url = typeof source === 'string' ? source.trim() : originalUrl(track);
-  if (!url) throw new Error('Скачивание недоступно');
   const fs = await import('expo-file-system/legacy');
   if (!fs.documentDirectory) throw new Error('Нет локального хранилища');
   const existing = files.find(item => item.provider === track.provider && item.id === track.id);
   if (existing?.localUri && (await fs.getInfoAsync(existing.localUri)).exists) return existing;
+  const url = typeof source === 'string' ? source.trim() : await originalUrl(track);
   const base = fs.documentDirectory + 'freefy-' + Date.now();
   const temp = base + '.part';
   try {

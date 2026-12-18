@@ -4,6 +4,7 @@ export function mergeLikes(own: Track[], soundcloud: Track[], yandex: Track[]): 
   const seen = new Set<string>();
   const result: Track[] = [];
   function add(track: Track) {
+    if (track.blocked) return;
     const id = track.provider + ':' + (track.provider === 'yandex' ? track.id.split(':')[0] : track.id);
     if (seen.has(id)) return;
     seen.add(id);
