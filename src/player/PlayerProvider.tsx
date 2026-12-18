@@ -4,7 +4,7 @@ import { Platform } from 'react-native';
 import type { AudioPlayer } from 'expo-audio';
 import { createContext, useCallback, useContext, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import type { ReactNode } from 'react';
-import { otherVersion, resolvePlayback } from '../providers/index.ts';
+import { resolvePlayback, streamUrl } from '../providers/index.ts';
 import { ProviderError } from '../providers/types.ts';
 import type { StreamQuality, Track } from '../providers/types.ts';
 import { useLibrary } from '../state/library.tsx';
@@ -48,7 +48,7 @@ type PlayerContextValue = {
   cycleRepeat: () => void;
   toggleShuffle: () => void;
   retry: () => void;
-  switchVersion: () => Promise<string | undefined>;
+  switchVersion: (track: Track, signal: AbortSignal) => Promise<string | undefined>;
   wave: ReturnType<typeof useWave>;
 };
 
@@ -59,7 +59,7 @@ const SelectionContext = createContext<Selection | null>(null);
 
 export function PlayerProvider({ children }: { children: ReactNode }) {
   const { prefs, update: updatePrefs } = usePrefs();
-  const { record, ownLikes, toggleLike: changeLike, files, download, downloading } = useLibrary();
+  const { record, ownLikes, toggleLike: changeLike, changeVersion, files, download, downloading } = useLibrary();
   const playerA = useAudioPlayer(null, { updateInterval: 250 });
   const playerB = useAudioPlayer(null, { updateInterval: 250 });
   const statusA = useAudioPlayerStatus(playerA);
@@ -464,19 +464,26 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
     if (indexRef.current >= 0) void playAt(indexRef.current);
   }, [playAt]);
 
-  const switchVersion = useCallback(async () => {
-    if (!source) return;
+  const switchVersion = useCallback(async (choice: Track, signal: AbortSignal) => {
+    if (!source || !current || choice.blocked || choice.provider !== 'soundcloud') return;
     const token = loadTokenRef.current;
     const quality = prefsRef.current.quality;
     try {
-      const result = await otherVersion(source, quality);
-      if (token !== loadTokenRef.current || activeSlot !== activeRef.current) return;
-      if (!result) return 'Другой похожей записи в SoundCloud нет.';
-      await playAt(indexRef.current, { kind: 'version', track: result.found, quality, url: result.url });
+      const url = await streamUrl(choice, quality);
+      const cursor = indexRef.current;
+      if (signal.aborted || token !== loadTokenRef.current || current !== queueRef.current[cursor]) return;
+      const track = { ...choice, yandexUrl: source.yandexUrl, yandexQuery: source.yandexQuery };
+      // Перемешивание восстанавливает очередь из исходного списка по ссылке на объект.
+      const replace = (item: Track) => item === current ? track : item;
+      originalRef.current = originalRef.current.map(replace);
+      queueRef.current = queueRef.current.map(replace);
+      setQueue(queueRef.current);
+      changeVersion(current, track);
+      await playAt(cursor, { kind: 'version', track, quality, url });
     } catch {
-      if (token === loadTokenRef.current) return 'Не удалось загрузить другую версию.';
+      if (token === loadTokenRef.current) return 'Эта версия недоступна. Выберите другую.';
     }
-  }, [source, playAt, activeSlot]);
+  }, [source, current, playAt, changeVersion]);
 
   const value = useMemo(
     () => ({

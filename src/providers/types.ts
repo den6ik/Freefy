@@ -27,7 +27,7 @@ export type MusicProvider = {
   id: ProviderId;
   /** Провайдер появился хотя бы с токеном/настройками. */
   isReady(): boolean;
-  search(query: string, limit?: number): Promise<Track[]>;
+  search(query: string, limit?: number, offset?: number): Promise<Track[]>;
   /** Прямая ссылка на поток (HLS или mp3), пригодная для ExoPlayer. */
   streamUrl(track: Track, quality?: StreamQuality): Promise<string>;
 };

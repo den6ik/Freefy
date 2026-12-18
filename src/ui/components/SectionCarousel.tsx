@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import type { Track } from '../../providers/types.ts';
-import { Cover, SourceButton } from './Controls.tsx';
+import { Cover, sourceGesture } from './Controls.tsx';
 import { color, radius, size, space, type } from '../theme.ts';
 import { ScalePress } from './ScalePress.tsx';
 
@@ -49,11 +49,10 @@ export function ArtworkCard({
 }) {
   return (
     <View style={styles.card}>
-      <ScalePress onPress={onPress} disabled={track.blocked} accessibilityLabel={track.title}>
+      <ScalePress onPress={track.blocked ? undefined : onPress} {...sourceGesture(track)} accessibilityLabel={track.title}>
         <Cover track={track} width={size.carouselCard} round={radius.md} />
         <Text style={[type.caption, styles.caption]} numberOfLines={1}>{track.title}</Text>
       </ScalePress>
-      <View style={styles.source}><SourceButton track={track} /></View>
     </View>
   );
 }
@@ -82,7 +81,6 @@ const styles = StyleSheet.create({
   actionText: { color: color.accentText },
   content: { paddingHorizontal: space.lg, gap: space.md, paddingVertical: space.md },
   card: { width: size.carouselCard },
-  source: { position: 'absolute', top: 0, right: 0, borderRadius: radius.md, backgroundColor: color.scrim },
   caption: { marginTop: space.xs },
   genre: {
     width: size.genreCard.width,

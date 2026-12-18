@@ -12,7 +12,7 @@ import type { Track } from '../../providers/types.ts';
 import { color, radius, size, space, type } from '../theme.ts';
 import { formatDuration } from '../format.ts';
 import { ScalePress } from './ScalePress.tsx';
-import { Cover, SourceButton } from './Controls.tsx';
+import { Cover, sourceGesture } from './Controls.tsx';
 
 /** Индикатор играющего трека: три столбика, при reduceMotion — статичные. */
 function PlayingBars() {
@@ -35,8 +35,7 @@ function PlayingBars() {
 }
 
 /**
- * TrackRow из §4: вся строка играет трек, кнопка источника — отдельная зона 48×48.
- * Blocked-строка disabled и не запускает воспроизведение.
+ * У недоступной записи оставляем доступ к странице автора.
  */
 export function TrackRow({
   track,
@@ -53,7 +52,8 @@ export function TrackRow({
 
   return (
     <View style={styles.row}>
-      <ScalePress flex onPress={onPress} disabled={blocked} style={[styles.main, blocked && styles.blocked]}>
+      <ScalePress flex onPress={blocked ? undefined : onPress} {...sourceGesture(track)}
+        style={[styles.main, blocked && styles.blocked]}>
         <Cover track={track} width={compact ? 40 : size.artwork} />
         <View style={styles.text}>
           <Text style={[type.titleSmall, playing && !blocked && styles.playingTitle]} numberOfLines={1}>
@@ -68,7 +68,6 @@ export function TrackRow({
         ) : null}
         {blocked && <MaterialCommunityIcons name="music-note-off" size={20} color={color.textSecondary} />}
       </ScalePress>
-      <SourceButton track={track} />
     </View>
   );
 }
@@ -78,7 +77,7 @@ const styles = StyleSheet.create({
     height: size.row,
     flexDirection: 'row',
     alignItems: 'center',
-    paddingLeft: space.lg,
+    paddingHorizontal: space.lg,
   },
   main: { flexDirection: 'row', alignItems: 'center', height: size.row },
   text: { flex: 1, marginHorizontal: space.md, justifyContent: 'center' },

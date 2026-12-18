@@ -5,15 +5,15 @@ import type { ReactNode } from 'react';
 import { ProviderError, type Track } from '../providers/types.ts';
 import { usePrefs } from './prefs.tsx';
 import { useRemoteLikes } from './useRemoteLikes.ts';
-import { mergeLikes } from './likes.ts';
+import { mergeLikes, replaceLike, type Versions } from './likes.ts';
 import { useYandexLinks } from './useYandexLinks.ts';
 import { saveAudio } from './download.ts';
 
 export type HistoryEntry = { track: Track; playedAt: number };
 
-type StoredLibrary = { likes: Track[]; files: Track[]; history: HistoryEntry[] };
+type StoredLibrary = { likes: Track[]; files: Track[]; history: HistoryEntry[]; versions: Versions };
 
-export const EMPTY_LIBRARY: StoredLibrary = { likes: [], files: [], history: [] };
+export const EMPTY_LIBRARY: StoredLibrary = { likes: [], files: [], history: [], versions: {} };
 
 const STORAGE_KEY = 'freefy.library.v1';
 const MAX_HISTORY = 100;
@@ -25,7 +25,7 @@ function parseLibrary(raw: string | null): StoredLibrary {
   if (!Array.isArray(value.likes) || !Array.isArray(value.files) || !Array.isArray(value.history)) {
     throw new Error('Не удалось прочитать библиотеку');
   }
-  return { likes: value.likes, files: value.files, history: value.history };
+  return { likes: value.likes, files: value.files, history: value.history, versions: value.versions ?? {} };
 }
 
 function baseName(name: string): string {
@@ -39,6 +39,7 @@ type LibraryContextValue = {
   likes: Track[];
   ownLikes: Track[];
   toggleLike: (track: Track) => void;
+  changeVersion: (from: Track, to: Track) => void;
   publicLikes: ReturnType<typeof useRemoteLikes>;
   linkedMusic: ReturnType<typeof useYandexLinks>;
   files: Track[];
@@ -105,7 +106,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   const { loaded, library, storageError, retryStorage, persist, latest } = useStoredLibrary();
   const { prefs } = usePrefs();
   const publicLikes = useRemoteLikes(prefs.soundcloudProfile);
-  const linkedMusic = useYandexLinks();
+  const linkedMusic = useYandexLinks(library.versions, loaded);
   const toggleLike = useCallback((track: Track) => {
     const current = latest.current.likes;
     const rest = current.filter(t => t.provider !== track.provider || t.id !== track.id);
@@ -113,8 +114,13 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
   }, [latest, persist]);
   const likes = useMemo(() => {
     const remote = publicLikes.connected ? publicLikes.tracks : [];
-    return mergeLikes(library.likes, remote, linkedMusic.likes);
-  }, [library.likes, publicLikes.connected, publicLikes.tracks, linkedMusic.likes]);
+    return mergeLikes(library.likes, remote, linkedMusic.likes, library.versions);
+  }, [library.likes, library.versions, publicLikes.connected, publicLikes.tracks, linkedMusic.likes]);
+  const changeVersion = useCallback((from: Track, to: Track) => {
+    const { likes, versions } = latest.current;
+    const patch = replaceLike(likes, [...publicLikes.tracks, ...linkedMusic.likes], versions, from, to);
+    if (patch) persist(patch);
+  }, [latest, persist, publicLikes.tracks, linkedMusic.likes]);
   const [filesError, setFilesError] = useState<string | null>(null);
   const [filesMessage, setFilesMessage] = useState<string | null>(null);
   const [downloading, setDownloading] = useState(false);
@@ -203,6 +209,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       retryStorage,
       likes,
       ownLikes: library.likes,
+      changeVersion,
       toggleLike,
       publicLikes,
       linkedMusic,
@@ -221,6 +228,7 @@ export function LibraryProvider({ children }: { children: ReactNode }) {
       retryStorage,
       library,
       likes,
+      changeVersion,
       toggleLike,
       publicLikes,
       linkedMusic,

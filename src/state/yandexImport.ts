@@ -1,9 +1,11 @@
 import { findSoundCloudTrack } from '../providers/match.ts';
 import { ProviderError, type Track } from '../providers/types.ts';
 import type { YandexList } from '../providers/yandexPublic.ts';
+import type { Versions } from './likes.ts';
 
 export async function matchYandexList(
   list: YandexList, signal: AbortSignal, previous: Track[], progress: (list: YandexList) => void,
+  versions: Versions = {},
 ): Promise<YandexList> {
   const known = new Map(previous.map(track => [track.yandexUrl, track]));
   const tracks: Track[] = [];
@@ -13,7 +15,7 @@ export async function matchYandexList(
   for (let i = 0; i < list.tracks.length; i += 2) {
     if (signal.aborted) break;
     const batch = await Promise.all(list.tracks.slice(i, i + 2).map(async original => {
-      const cached = known.get(original.url);
+      const cached = (list.likes && versions[original.url]) || known.get(original.url);
       if (cached) return cached;
       // Доступность записи в Яндексе не определяет доступность версии в SoundCloud.
       const found = await findSoundCloudTrack(original).catch(reason => {

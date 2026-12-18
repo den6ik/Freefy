@@ -4,6 +4,7 @@ import { loadYandexList, parseYandexLink, type YandexList } from '../providers/y
 import { ProviderError } from '../providers/types.ts';
 import { usePrefs } from './prefs.tsx';
 import { matchYandexList } from './yandexImport.ts';
+import type { Versions } from './likes.ts';
 
 export type LinkedList = {
   url: string;
@@ -13,7 +14,7 @@ export type LinkedList = {
   error?: string;
 };
 
-function useDownloads() {
+function useDownloads(versions: Versions) {
   const running = useRef(new Map<string, AbortController>());
   const matched = useRef(new Map<string, YandexList>());
   const [results, setResults] = useState<Partial<Record<string, LinkedList>>>({});
@@ -32,7 +33,8 @@ function useDownloads() {
         matched.current.set(url, list);
         setResults(old => ({ ...old, [url]: { url, list, likes: list.likes, loading } }));
       }
-      const list = await matchYandexList(original, signal, matched.current.get(url)?.tracks ?? [], publish);
+      const previous = matched.current.get(url)?.tracks ?? [];
+      const list = await matchYandexList(original, signal, previous, publish, versions);
       publish(list, false);
     } catch (reason) {
       const error = reason instanceof ProviderError ? reason.message : 'Не удалось обновить плейлист.';
@@ -45,7 +47,7 @@ function useDownloads() {
     } finally {
       if (running.current.get(url) === controller) running.current.delete(url);
     }
-  }, []);
+  }, [versions]);
 
   function forget(url: string) {
     matched.current.delete(url);
@@ -64,13 +66,13 @@ function useDownloads() {
   return { results, refresh, forget };
 }
 
-export function useYandexLinks() {
+export function useYandexLinks(versions: Versions, loaded: boolean) {
   const { prefs: { yandexLinks: links }, update } = usePrefs();
-  const { results, refresh, forget } = useDownloads();
+  const { results, refresh, forget } = useDownloads(versions);
 
   useEffect(() => {
-    for (const url of links) if (!results[url]) void refresh(url);
-  }, [links, refresh, results]);
+    if (loaded) for (const url of links) if (!results[url]) void refresh(url);
+  }, [links, refresh, results, loaded]);
 
   useEffect(() => {
     if (!links.length) return;

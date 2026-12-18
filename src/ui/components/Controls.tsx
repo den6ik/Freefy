@@ -37,15 +37,8 @@ export function openSource(track: Track) {
   void Linking.openURL(track.url).catch(() => Alert.alert('Не удалось открыть источник'));
 }
 
-export function SourceButton({ track, full }: { track: Track; full?: boolean }) {
-  const local = track.provider === 'local';
-  return (
-    <ScalePress onPress={() => openSource(track)} accessibilityRole={local ? 'button' : 'link'}
-      accessibilityLabel={'Источник: ' + track.title} style={styles.button}>
-      <Icon name={local ? 'file-music' : 'open-in-new'} size={full ? 24 : 20} color={color.accentText} />
-      {full && <Text style={[type.label, { color: color.accentText }]}>Источник</Text>}
-    </ScalePress>
-  );
+export function sourceGesture(track: Track) {
+  return { onLongPress: () => openSource(track), accessibilityHint: 'Удерживайте, чтобы открыть источник' };
 }
 
 export function Cover({ track, width, round = 8 }: { track: Track; width: number; round?: number }) {

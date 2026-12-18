@@ -13,6 +13,8 @@ import { color, motion } from '../theme.ts';
 type Props = {
   children: ReactNode;
   onPress?: () => void;
+  onLongPress?: () => void;
+  accessibilityHint?: string;
   disabled?: boolean;
   selected?: boolean;
   accessibilityLabel?: string;
@@ -25,6 +27,8 @@ type Props = {
 export function ScalePress({
   children,
   onPress,
+  onLongPress,
+  accessibilityHint,
   disabled,
   selected,
   accessibilityLabel,
@@ -48,6 +52,8 @@ export function ScalePress({
     <Pressable
       style={flex ? { flex: 1 } : undefined}
       onPress={onPress}
+      onLongPress={onLongPress}
+      accessibilityHint={accessibilityHint}
       onPressIn={pressIn}
       onPressOut={pressOut}
       disabled={disabled}

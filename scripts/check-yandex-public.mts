@@ -55,6 +55,11 @@ try {
       id, url: 'https://soundcloud.com/test/' + id }];
   };
   const signal = new AbortController().signal;
+  const picked = { ...result.tracks[0], provider: 'soundcloud' as const, id: 'chosen', yandexUrl: result.tracks[0].url };
+  const saved = await matchYandexList({ ...result, tracks: [result.tracks[0]] }, signal, [], assert.fail,
+    { [result.tracks[0].url]: picked });
+  assert.deepEqual(saved.tracks, [picked]);
+  assert.equal(searches.length, 0);
   const updates: number[] = [];
   const matched = await matchYandexList(result, signal, [], page => updates.push(page.tracks.length));
   assert.deepEqual(updates, [2]);

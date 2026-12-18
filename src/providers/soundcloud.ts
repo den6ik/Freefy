@@ -139,10 +139,10 @@ function toTrack(track: ScTrack): Track {
   };
 }
 
-async function searchTracks(query: string, limit: number): Promise<Track[]> {
+async function searchTracks(query: string, limit = 15, offset = 0): Promise<Track[]> {
   const cid = await getClientId();
   const data = await getJson(
-    `${API}/search/tracks?q=${encodeURIComponent(query)}&client_id=${cid}&limit=${limit}`,
+    `${API}/search/tracks?q=${encodeURIComponent(query)}&client_id=${cid}&limit=${limit}&offset=${offset}`,
   );
   const collection = Array.isArray(data.collection) ? data.collection : [];
   // Blocked-треки не выкидываем: интерфейс обязан показать строку disabled.

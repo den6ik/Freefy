@@ -2,9 +2,9 @@
   "expo": {
     "name": "Freefy",
     "slug": "freefy",
-    "version": "0.1.0",
+    "version": "0.1.8",
     "orientation": "portrait",
-    "icon": "./assets/icon.png",
+    "icon": "./assets/freefy-icon.png",
     "userInterfaceStyle": "dark",
     "ios": {
       "supportsTablet": true,
@@ -12,16 +12,16 @@
     },
     "android": {
       "package": "com.den6ik.freefy",
+      "versionCode": 8,
       "adaptiveIcon": {
-        "backgroundColor": "#0B0B0F",
-        "foregroundImage": "./assets/android-icon-foreground.png",
-        "backgroundImage": "./assets/android-icon-background.png",
-        "monochromeImage": "./assets/android-icon-monochrome.png"
+        "backgroundColor": "#0D0D12",
+        "foregroundImage": "./assets/freefy-foreground.png",
+        "monochromeImage": "./assets/freefy-foreground.png"
       },
       "predictiveBackGestureEnabled": false
     },
     "web": {
-      "favicon": "./assets/favicon.png"
+      "favicon": "./assets/freefy-favicon.png"
     },
     "plugins": [
       [

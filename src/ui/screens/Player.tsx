@@ -1,4 +1,4 @@
-import { memo, useEffect, useState } from 'react';
+import { memo, useEffect } from 'react';
 import { ActivityIndicator, Alert, Pressable, ScrollView, StyleSheet, Text, View } from 'react-native';
 import Icon from '@expo/vector-icons/MaterialCommunityIcons';
 import { Gesture, GestureDetector } from 'react-native-gesture-handler';
@@ -10,7 +10,8 @@ import { usePlayer, useSelection } from '../../player/PlayerProvider.tsx';
 import { useLibrary } from '../../state/library.tsx';
 import { offersOriginal } from '../../providers/soundcloud.ts';
 import type { Track } from '../../providers/types.ts';
-import { Cover, IconButton, SourceButton, feedback, styles } from '../components/Controls.tsx';
+import { Cover, IconButton, sourceGesture, feedback, styles } from '../components/Controls.tsx';
+import { VersionButton } from '../components/Versions.tsx';
 import { ScalePress } from '../components/ScalePress.tsx';
 import { Slider } from '../components/Slider.tsx';
 import { EmptyState } from '../components/EmptyState.tsx';
@@ -85,7 +86,7 @@ function MiniPlayer({ track, open, bottom, progress }: {
     <GestureDetector gesture={Gesture.Race(swipe.gesture, up)}>
       <Animated.View style={[local.mini, { bottom }, fade, swipe.style]}>
         <View style={[local.progress, { width: `${100 * ratio}%` }]} />
-        <ScalePress flex onPress={error ? retry : open} style={local.summary}
+        <ScalePress flex onPress={error ? retry : open} style={local.summary} {...sourceGesture(track)}
           accessibilityLabel={(error ? 'Повторить: ' : 'Открыть плеер: ') + track.title}>
           <Animated.View style={cover}><Cover track={track} width={40} /></Animated.View>
           <View style={{ flex: 1 }}>
@@ -150,19 +151,6 @@ const ActionButtons = memo(function ActionButtons({ mini, liked, saved, track, s
   </View>;
 });
 
-function VersionButton({ player }: { player: Player }) {
-  const [searching, setSearching] = useState(false);
-  if (player.source?.provider !== 'soundcloud' || player.source.localUri) return null;
-  async function change() {
-    setSearching(true);
-    const message = await player.switchVersion();
-    setSearching(false);
-    if (message) Alert.alert('Другая версия', message);
-  }
-  return <IconButton showLabel icon="swap-horizontal" label={searching ? 'Поиск…' : 'Другая версия'}
-    disabled={searching || player.loading} onPress={change} />;
-}
-
 function Controls({ track, queue }: { track: Track; queue: () => void }) {
   const player = usePlayer();
   const { repeat, shuffle, positionSec, durationSec, loading, error } = player;
@@ -170,10 +158,10 @@ function Controls({ track, queue }: { track: Track; queue: () => void }) {
   const repeatLabel = { off: 'Повтор выключен', one: 'Повтор трека', all: 'Повтор очереди' };
   return (
     <View style={{ paddingVertical: space.xxl, paddingHorizontal: space.lg, gap: space.md }}>
-      <View>
+      <Pressable {...sourceGesture(track)}>
         <Text style={type.title} numberOfLines={2}>{track.title}</Text>
         <Text style={[type.body, { color: color.accentText }]} numberOfLines={1}>{track.artist}</Text>
-      </View>
+      </Pressable>
       <Slider label="Позиция воспроизведения" max={durationSec} value={positionSec} formatValue={formatTime}
         onChange={seconds => { if (!loading && !error) { feedback(); player.seek(seconds); } }} />
       <View style={local.controls}>
@@ -186,8 +174,8 @@ function Controls({ track, queue }: { track: Track; queue: () => void }) {
       </View>
       <View style={local.actions}>
         <IconButton showLabel icon="playlist-music" label={left > 0 ? 'Очередь · ' + left : 'Очередь'} onPress={queue} />
-        <VersionButton player={player} />
-        <SourceButton track={player.source ?? track} full />
+        {player.source?.provider === 'soundcloud' && !player.source.localUri &&
+          <VersionButton key={player.source.id} track={player.source} choose={player.switchVersion} />}
       </View>
       <WaveFeedback />
       {track.provider === 'yandex' && <Text style={type.caption}>

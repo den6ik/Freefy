@@ -2,7 +2,7 @@ import { soundcloud } from './soundcloud.ts';
 import { ProviderError, type Track } from './types.ts';
 
 function clean(value: string) {
-  return value.normalize('NFKC').toLowerCase().replace(/ё/g, 'е')
+  return value.normalize('NFKC').toLowerCase().replace(/ё/g, 'е').replace(/['’ʼ]/g, '')
     .replace(/\b(official audio|official video|official music video|lyrics|original mix|original version)\b/g, '')
     .replace(/[^\p{L}\p{N}]+/gu, ' ').trim();
 }
@@ -30,8 +30,8 @@ function rankMatches(track: Track, candidates: Track[]) {
   const lead = clean(track.artist.split(', ')[0]);
   const title = clean(track.title);
   const expected = pairs(title);
-  let best: { track: Track; exact: boolean; score: number } | undefined;
-  if (!title) return;
+  const ranked: { track: Track; exact: boolean; score: number }[] = [];
+  if (!title) return ranked;
   for (const candidate of candidates) {
     if (candidate.blocked || candidate.provider !== 'soundcloud') continue;
     const name = clean(candidate.title);
@@ -50,13 +50,46 @@ function rankMatches(track: Track, candidates: Track[]) {
     if (preview || likeness < 0.4) continue;
     const score = (exact ? 2 : 0) + likeness + (exactArtist ? 0.1 : credit ? 0.08 : 0)
       + duration * 0.05;
-    if (!best || score > best.score) best = { track: candidate, exact, score };
+    ranked.push({ track: candidate, exact, score });
   }
-  return best;
+  return ranked.sort((a, b) => b.score - a.score);
 }
 
 export function bestMatch(track: Track, candidates: Track[]) {
-  return rankMatches(track, candidates)?.track;
+  return rankMatches(track, candidates)[0]?.track;
+}
+
+function versionTitle(title: string, artist: string) {
+  // В SoundCloud загрузчик часто указывает исполнителя и название в одном поле.
+  const tag = /[(\[][^)\]]*\b(remix|mix|edit|version|cover|bootleg|slowed|sped up|live|lyrics|official|feat)\b[^)\]]*[)\]]/gi;
+  const base = title.replace(tag, '')
+    .replace(/\s+[-–—]\s+[^–—]*\b(remix|edit|mix|cover|slowed|sped up)\s*$/i, '').trim();
+  const separator = /\s+[-–—]\s+/;
+  const [left, right] = base.split(separator);
+  if (!right) return base || title;
+  if (clean(right) === clean(artist) || tag.test(title.split(separator)[0])) return left;
+  return right;
+}
+
+export async function versionPage(track: Track, offset = 0) {
+  const original = { ...track, ...track.yandexQuery };
+  const title = versionTitle(original.title, original.artist);
+  const queries = [...new Set([title, original.title === title ? original.artist + ' ' + title : original.title, title + ' remix'])];
+  const limit = 50;
+  const pages = await Promise.allSettled(queries.map(query => soundcloud.search(query, limit, offset)));
+  const candidates = new Map<string, Track>();
+  let more = false;
+  let failed = false;
+  for (const page of pages) {
+    if (page.status === 'rejected') { failed = true; continue; }
+    if (page.value.length === limit) more = true;
+    for (const item of page.value) {
+      if (item.id !== track.id && !item.blocked) candidates.set(item.id, item);
+    }
+  }
+  if (!candidates.size && failed) throw new ProviderError('Не удалось загрузить версии', 'network');
+  const ranked = rankMatches({ ...original, title }, [...candidates.values()]);
+  return { tracks: ranked.map(item => item.track), next: more ? offset + limit : undefined, failed };
 }
 
 export async function findSoundCloudTrack(track: Track, excludeId?: string): Promise<Track | undefined> {
@@ -64,7 +97,7 @@ export async function findSoundCloudTrack(track: Track, excludeId?: string): Pro
   const artist = track.artist === 'Яндекс Музыка' ? '' : track.artist.trim();
   const query = artist ? artist + ' ' + track.title : track.title;
   const search = async (value: string) => rankMatches(track,
-    (await soundcloud.search(value, 30)).filter(item => item.id !== excludeId));
+    (await soundcloud.search(value, 30)).filter(item => item.id !== excludeId))[0];
   const first = await search(query);
   if (!artist || first?.exact) return first?.track;
   const second = await search(track.title);
